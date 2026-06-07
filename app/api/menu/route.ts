@@ -6,13 +6,13 @@ export async function GET() {
     .from('categorias')
     .select('*')
     .eq('activo', true)
-    .order('orden')
+    .order('orden', { ascending: true })
 
   const { data: productos, error: errorProds } = await supabase
     .from('productos')
     .select('*')
     .eq('activo', true)
-    .order('orden')
+    .order('orden', { ascending: true })
 
   if (errorCats || errorProds) {
     return NextResponse.json({ error: 'Error al obtener el menú' }, { status: 500 })

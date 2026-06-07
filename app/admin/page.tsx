@@ -1,14 +1,15 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { usePointerSort } from './use-pointer-sort'
 import './admin.css'
 
 interface Categoria { id: number; nombre: string; orden: number; activo: boolean }
 interface Producto {
   id: number; nombre: string; descripcion: string
   precio: number; emoji: string; categoria_id: number; activo: boolean
-  imagen_url?: string
+  orden: number; imagen_url?: string
 }
 interface Configuracion {
   id: number; nombre_bar: string; costo_envio: number
@@ -32,7 +33,11 @@ export default function Admin() {
   const [editando, setEditando] = useState<Producto|null>(null)
   const [editandoCat, setEditandoCat] = useState<Categoria|null>(null)
   const [form, setForm] = useState({ nombre:'', descripcion:'', precio:'', emoji:'🍽️', categoria_id:'' })
-  const [formCat, setFormCat] = useState({ nombre:'', orden:'0' })
+  const [formCat, setFormCat] = useState({ nombre:'' })
+  const reordenarCatsRef = useRef<(from: number, to: number) => void>(() => {})
+  const reordenarProdsRef = useRef<(categoriaId: number, from: number, to: number) => void>(() => {})
+  const catSort = usePointerSort((_group, from, to) => { reordenarCatsRef.current(from, to) })
+  const prodSort = usePointerSort((group, from, to) => { reordenarProdsRef.current(Number(group), from, to) })
   const [imagenFile, setImagenFile] = useState<File|null>(null)
   const [imagenPreview, setImagenPreview] = useState<string>('')
   const [subiendoImagen, setSubiendoImagen] = useState(false)
@@ -177,8 +182,8 @@ export default function Admin() {
  
   async function cargarDatos() {
     const [{ data: cats }, { data: prods }, { data: peds }, { data: conf }] = await Promise.all([
-      supabase.from('categorias').select('*').order('orden'),
-      supabase.from('productos').select('*').order('id'),
+      supabase.from('categorias').select('*').order('orden', { ascending: true }),
+      supabase.from('productos').select('*').order('categoria_id').order('orden'),
       supabase.from('pedidos').select('*, pedido_items(*)').order('created_at', { ascending: false }),
       supabase.from('configuracion').select('*').single()
     ])
@@ -325,24 +330,58 @@ export default function Admin() {
     cargarDatos()
   }
 
+  function productosDeCategoria(categoriaId: number) {
+    return productos
+      .filter(p => p.categoria_id === categoriaId)
+      .sort((a, b) => a.orden - b.orden)
+  }
+
+  async function reordenarProductos(categoriaId: number, fromIndex: number, toIndex: number) {
+    if (fromIndex === toIndex) return
+    const enCategoria = productosDeCategoria(categoriaId)
+    const reordered = [...enCategoria]
+    const [moved] = reordered.splice(fromIndex, 1)
+    reordered.splice(toIndex, 0, moved)
+    const withNewOrder = reordered.map((p, i) => ({ ...p, orden: i + 1 }))
+    const otros = productos.filter(p => p.categoria_id !== categoriaId)
+    const catOrden = new Map(categorias.map(c => [c.id, c.orden]))
+    const merged = [...otros, ...withNewOrder].sort((a, b) => {
+      const catCmp = (catOrden.get(a.categoria_id) ?? 0) - (catOrden.get(b.categoria_id) ?? 0)
+      return catCmp !== 0 ? catCmp : a.orden - b.orden
+    })
+    setProductos(merged)
+    const results = await Promise.all(
+      withNewOrder.map(p => supabase.from('productos').update({ orden: p.orden }).eq('id', p.id))
+    )
+    const error = results.find(r => r.error)?.error
+    if (error) {
+      alert(`Error al reordenar: ${error.message}`)
+      cargarDatos()
+    }
+  }
+
+  function siguienteOrdenCategoria() {
+    if (categorias.length === 0) return 1
+    return Math.max(...categorias.map(c => c.orden)) + 1
+  }
+
   function abrirNuevaCat() {
     setEditandoCat(null)
-    setFormCat({ nombre:'', orden: String(categorias.length + 1) })
+    setFormCat({ nombre:'' })
   }
 
   function abrirEditarCat(c: Categoria) {
     setEditandoCat(c)
-    setFormCat({ nombre: c.nombre, orden: c.orden.toString() })
+    setFormCat({ nombre: c.nombre })
   }
 
   async function guardarCategoria() {
     if (!formCat.nombre) { alert('Completá el nombre'); return }
-    const data = { nombre: formCat.nombre, orden: parseInt(formCat.orden) }
     let result
     if (editandoCat) {
-      result = await supabase.from('categorias').update(data).eq('id', editandoCat.id)
+      result = await supabase.from('categorias').update({ nombre: formCat.nombre }).eq('id', editandoCat.id)
     } else {
-      result = await supabase.from('categorias').insert({ ...data, activo: true })
+      result = await supabase.from('categorias').insert({ nombre: formCat.nombre, orden: siguienteOrdenCategoria(), activo: true })
     }
     if (result.error) {
       console.error('Error al guardar categoría:', result.error)
@@ -350,9 +389,29 @@ export default function Admin() {
       return
     }
     setEditandoCat(null)
-    setFormCat({ nombre:'', orden:'0' })
+    setFormCat({ nombre:'' })
     cargarDatos()
   }
+
+  async function reordenarCategorias(fromIndex: number, toIndex: number) {
+    if (fromIndex === toIndex) return
+    const reordered = [...categorias]
+    const [moved] = reordered.splice(fromIndex, 1)
+    reordered.splice(toIndex, 0, moved)
+    const withNewOrder = reordered.map((c, i) => ({ ...c, orden: i + 1 }))
+    setCategorias(withNewOrder)
+    const results = await Promise.all(
+      withNewOrder.map(c => supabase.from('categorias').update({ orden: c.orden }).eq('id', c.id))
+    )
+    const error = results.find(r => r.error)?.error
+    if (error) {
+      alert(`Error al reordenar: ${error.message}`)
+      cargarDatos()
+    }
+  }
+
+  reordenarCatsRef.current = reordenarCategorias
+  reordenarProdsRef.current = reordenarProductos
 
   async function toggleActivoCat(c: Categoria) {
     await supabase.from('categorias').update({ activo: !c.activo }).eq('id', c.id)
@@ -542,28 +601,47 @@ export default function Admin() {
               <div className="admin-card-title">
                 <span>Productos ({productos.length})</span>
               </div>
+              <p className="admin-drag-hint">Arrastrá los productos para cambiar el orden dentro de cada categoría</p>
               <div style={{maxHeight:'70vh', overflowY:'auto'}}>
-                {productos.map(p => (
-                  <div key={p.id} className="admin-prod-row" style={{opacity: p.activo ? 1 : 0.5}}>
-                    {p.imagen_url ? (
-                      <img src={p.imagen_url} alt={p.nombre} className="prod-thumb" />
-                    ) : (
-                      <span className="prod-emoji">{p.emoji}</span>
-                    )}
-                    <div className="prod-details">
-                      <div className="name">{p.nombre}</div>
-                      <div className="meta">
-                        {categorias.find(c=>c.id===p.categoria_id)?.nombre} · ${p.precio.toLocaleString('es-AR')}
-                      </div>
+                {categorias.map(cat => {
+                  const prods = productosDeCategoria(cat.id)
+                  if (prods.length === 0) return null
+                  return (
+                    <div key={cat.id} className="admin-prod-group">
+                      <h3 className="admin-prod-group-title">{cat.nombre}</h3>
+                      {prods.map((p, index) => (
+                        <div
+                          key={p.id}
+                          {...prodSort.rowProps(String(cat.id), index)}
+                          className={`admin-prod-row admin-cat-row${prodSort.isDragging(String(cat.id), index) ? ' dragging' : ''}${prodSort.isDragOver(String(cat.id), index) ? ' drag-over' : ''}`}
+                          style={{opacity: p.activo ? 1 : 0.5}}
+                        >
+                          <span
+                            className="admin-drag-handle"
+                            title="Arrastrar para reordenar"
+                            aria-hidden
+                            onPointerDown={e => prodSort.startSort(e, String(cat.id), index)}
+                          >⋮⋮</span>
+                          {p.imagen_url ? (
+                            <img src={p.imagen_url} alt={p.nombre} className="prod-thumb" />
+                          ) : (
+                            <span className="prod-emoji">{p.emoji}</span>
+                          )}
+                          <div className="prod-details">
+                            <div className="name">{p.nombre}</div>
+                            <div className="meta">${p.precio.toLocaleString('es-AR')}</div>
+                          </div>
+                          <div className="admin-prod-actions">
+                            <button className="admin-btn-small" onClick={() => abrirEditar(p)}>Editar</button>
+                            <button className="admin-btn-small" style={{background: p.activo?'#fee2e2':'#dcfce7', color: p.activo?'#dc2626':'#16a34a'}} onClick={() => toggleActivo(p)}>
+                              {p.activo ? 'Desactivar' : 'Activar'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                    <div className="admin-prod-actions">
-                      <button className="admin-btn-small" onClick={() => abrirEditar(p)}>Editar</button>
-                      <button className="admin-btn-small" style={{background: p.activo?'#fee2e2':'#dcfce7', color: p.activo?'#dc2626':'#16a34a'}} onClick={() => toggleActivo(p)}>
-                        {p.activo ? 'Desactivar' : 'Activar'}
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             </div>
           </div>
@@ -577,16 +655,8 @@ export default function Admin() {
               <h2 className="admin-card-title">
                 <span>{editandoCat ? 'Editar categoría' : 'Nueva categoría'}</span>
               </h2>
-              <div className="admin-grid2">
-                <div>
-                  <div className="admin-label">Nombre</div>
-                  <input className="admin-input" value={formCat.nombre} onChange={e => setFormCat({...formCat, nombre: e.target.value})} placeholder="Ej: Postres"/>
-                </div>
-                <div>
-                  <div className="admin-label">Orden</div>
-                  <input className="admin-input" type="number" value={formCat.orden} onChange={e => setFormCat({...formCat, orden: e.target.value})} placeholder="6"/>
-                </div>
-              </div>
+              <div className="admin-label">Nombre</div>
+              <input className="admin-input" value={formCat.nombre} onChange={e => setFormCat({...formCat, nombre: e.target.value})} placeholder="Ej: Postres"/>
               <div style={{display:'flex', gap:8, marginTop:8}}>
                 <button className="admin-btn-primary" onClick={guardarCategoria}>
                   {editandoCat ? 'Guardar cambios' : 'Agregar categoría'}
@@ -599,12 +669,24 @@ export default function Admin() {
               <div className="admin-card-title">
                 <span>Categorías ({categorias.length})</span>
               </div>
+              <p className="admin-drag-hint">Arrastrá las categorías para cambiar el orden</p>
               <div style={{maxHeight:'70vh', overflowY:'auto'}}>
-                {categorias.map(c => (
-                  <div key={c.id} className="admin-prod-row" style={{opacity: c.activo ? 1 : 0.5}}>
+                {categorias.map((c, index) => (
+                  <div
+                    key={c.id}
+                    {...catSort.rowProps('cat', index)}
+                    className={`admin-prod-row admin-cat-row${catSort.isDragging('cat', index) ? ' dragging' : ''}${catSort.isDragOver('cat', index) ? ' drag-over' : ''}`}
+                    style={{opacity: c.activo ? 1 : 0.5}}
+                  >
+                    <span
+                      className="admin-drag-handle"
+                      title="Arrastrar para reordenar"
+                      aria-hidden
+                      onPointerDown={e => catSort.startSort(e, 'cat', index)}
+                    >⋮⋮</span>
                     <div className="prod-details">
                       <div className="name">{c.nombre}</div>
-                      <div className="meta">Orden: {c.orden} · {productos.filter(p=>p.categoria_id===c.id).length} productos</div>
+                      <div className="meta">{productos.filter(p=>p.categoria_id===c.id).length} productos</div>
                     </div>
                     <div className="admin-prod-actions">
                       <button className="admin-btn-small" onClick={() => abrirEditarCat(c)}>Editar</button>

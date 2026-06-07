@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 
 interface Categoria { id: number; nombre: string; orden: number }
-interface Producto { id: number; nombre: string; descripcion: string; precio: number; emoji: string; categoria_id: number; activo: boolean; imagen_url?: string }
+interface Producto { id: number; nombre: string; descripcion: string; precio: number; emoji: string; categoria_id: number; activo: boolean; orden: number; imagen_url?: string }
 interface CartItem extends Producto { qty: number }
 
 export default function Home() {
@@ -41,8 +41,8 @@ export default function Home() {
 
   useEffect(() => {
     const cargarDatos = async () => {
-      const { data: cats } = await supabase.from('categorias').select('*').eq('activo', true).order('orden')
-      const { data: prods } = await supabase.from('productos').select('*').eq('activo', true).order('id')
+      const { data: cats } = await supabase.from('categorias').select('*').eq('activo', true).order('orden', { ascending: true })
+      const { data: prods } = await supabase.from('productos').select('*').eq('activo', true).order('orden', { ascending: true })
       setCategorias(cats || [])
       setProductos(prods || [])
       setLoading(false)
@@ -70,18 +70,29 @@ export default function Home() {
   }, [])
 
   const cats = ['Todo', ...categorias.map(c => c.nombre)]
-  const filtered = currentCat === 'Todo' ? productos : productos.filter(p => {
-    const cat = categorias.find(c => c.nombre === currentCat)
-    return cat && p.categoria_id === cat.id
+
+  const productosOrdenados = [...productos].sort((a, b) => {
+    const catA = categorias.find(c => c.id === a.categoria_id)
+    const catB = categorias.find(c => c.id === b.categoria_id)
+    const cmpCat = (catA?.orden ?? 999) - (catB?.orden ?? 999)
+    return cmpCat !== 0 ? cmpCat : a.orden - b.orden
   })
 
-  const byCat: Record<string, Producto[]> = {}
-  filtered.forEach(p => {
-    const cat = categorias.find(c => c.id === p.categoria_id)
-    const catNombre = cat?.nombre || 'Otros'
-    if (!byCat[catNombre]) byCat[catNombre] = []
-    byCat[catNombre].push(p)
-  })
+  const filtered = currentCat === 'Todo'
+    ? productosOrdenados
+    : productosOrdenados.filter(p => {
+        const cat = categorias.find(c => c.nombre === currentCat)
+        return cat && p.categoria_id === cat.id
+      })
+
+  const secciones = currentCat === 'Todo'
+    ? categorias
+        .map(cat => ({
+          nombre: cat.nombre,
+          productos: filtered.filter(p => p.categoria_id === cat.id),
+        }))
+        .filter(s => s.productos.length > 0)
+    : [{ nombre: currentCat, productos: filtered }]
 
   const addToCart = (p: Producto) => {
     setCart(prev => ({
@@ -187,9 +198,9 @@ const nuevoPedido = () => {
           </div>
 
           <div>
-            {Object.entries(byCat).map(([cat, prods]) => (
-              <div key={cat}>
-                {currentCat === 'Todo' && <div className="section-label">{cat}</div>}
+            {secciones.map(({ nombre, productos: prods }) => (
+              <div key={nombre}>
+                {currentCat === 'Todo' && <div className="section-label">{nombre}</div>}
                 {prods.map(p => (
                   <div key={p.id} className="product-card" onClick={() => addToCart(p)}>
                     <div className="prod-img">{p.imagen_url ? <img src={p.imagen_url} alt={p.nombre} style={{width:'100%', height:'100%', objectFit:'cover', borderRadius:'inherit'}} /> : <span>{p.emoji}</span>}</div>
