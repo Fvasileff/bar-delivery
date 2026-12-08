@@ -159,6 +159,15 @@ export default function Admin() {
     fecha: hoyTucuman(), concepto: '', categoria: 'insumos',
     monto: '', metodo_pago: 'efectivo', notas: ''
   })
+  const [fondoInicial, setFondoInicial] = useState('')
+  const [efectivoContado, setEfectivoContado] = useState('')
+  const [notasArqueo, setNotasArqueo] = useState('')
+  const [arqueos, setArqueos] = useState<any[]>([])
+  const [cargandoArqueos, setCargandoArqueos] = useState(false)
+  const [errorArqueos, setErrorArqueos] = useState<string | null>(null)
+  const [arqueosPaginados, setArqueosPaginados] = useState(false)
+  const [arqueosRevision, setArqueosRevision] = useState(0)
+  const [guardandoArqueo, setGuardandoArqueo] = useState(false)
   const [ahora, setAhora] = useState(Date.now())
 
   const [busqueda, setBusqueda] = useState('')
@@ -323,15 +332,16 @@ export default function Admin() {
 
   function resumirVentas(peds: any[]) {
     let total = 0, efectivo = 0, transferencia = 0, sinEspecificar = 0, envio = 0
+    let sinEspecificarCantidad = 0
     peds.forEach(p => {
       const t = p.total || 0
       total += t
       envio += p.envio || 0
       if (p.metodo_pago === 'efectivo') efectivo += t
       else if (p.metodo_pago === 'transferencia') transferencia += t
-      else sinEspecificar += t
+      else { sinEspecificar += t; sinEspecificarCantidad += 1 }
     })
-    return { total, efectivo, transferencia, sinEspecificar, envio, pedidos: peds.length }
+    return { total, efectivo, transferencia, sinEspecificar, sinEspecificarCantidad, envio, pedidos: peds.length }
   }
 
   function topProductos(peds: any[]) {
@@ -482,6 +492,54 @@ export default function Admin() {
     return () => { activo = false }
   }, [tab, periodo, desdePersonalizado, hastaPersonalizado, gastosRevision])
 
+  useEffect(() => {
+    if (tab !== 'ventas') return
+    let activo = true
+
+    async function cargarArqueos() {
+      setCargandoArqueos(true)
+      setErrorArqueos(null)
+      try {
+        const pageSize = 1000
+        const maxPaginas = 100
+        let desdeFila = 0
+        let paginas = 0
+        let acumulado: any[] = []
+        let huboPaginaCompleta = false
+
+        while (true) {
+          const { data, error } = await supabase
+            .from('arqueos')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .range(desdeFila, desdeFila + pageSize - 1)
+
+          if (error) throw error
+          const lote = data || []
+          acumulado = acumulado.concat(lote)
+          paginas += 1
+          if (lote.length === pageSize) huboPaginaCompleta = true
+          if (lote.length < pageSize || paginas >= maxPaginas) break
+          desdeFila += pageSize
+        }
+
+        if (!activo) return
+        setArqueos(acumulado)
+        setArqueosPaginados(huboPaginaCompleta)
+      } catch (e: any) {
+        if (!activo) return
+        setArqueos([])
+        setErrorArqueos('No se pudieron cargar los arqueos guardados.')
+        console.error('Error cargando arqueos:', e)
+      } finally {
+        if (activo) setCargandoArqueos(false)
+      }
+    }
+
+    cargarArqueos()
+    return () => { activo = false }
+  }, [tab, arqueosRevision])
+
   function resumirGastos(lista: any[]) {
     let total = 0, efectivo = 0, transferencia = 0
     lista.forEach(g => {
@@ -555,6 +613,65 @@ export default function Admin() {
     if (error) { alert(`Error: ${error.message}`); return }
     if (editandoGasto === g.id) cancelarGasto()
     setGastosRevision(v => v + 1)
+  }
+
+  async function guardarArqueo() {
+    const rango = obtenerRango(periodo, desdePersonalizado, hastaPersonalizado)
+    const ventas = resumirVentas(pedidosVentas)
+    const gastosPeriodo = resumirGastos(gastos)
+
+    const fondoStr = fondoInicial.trim().replace(',', '.')
+    if (fondoStr !== '' && !/^\d+(\.\d{1,2})?$/.test(fondoStr)) {
+      alert('El fondo inicial debe ser un número positivo con hasta 2 decimales'); return
+    }
+    const fondo = fondoStr === '' ? 0 : Number(fondoStr)
+    if (!Number.isFinite(fondo) || fondo < 0) {
+      alert('El fondo inicial no puede ser negativo'); return
+    }
+
+    const contadoStr = efectivoContado.trim().replace(',', '.')
+    let contado: number | null = null
+    if (contadoStr !== '') {
+      if (!/^\d+(\.\d{1,2})?$/.test(contadoStr)) {
+        alert('El efectivo contado debe ser un número positivo con hasta 2 decimales'); return
+      }
+      contado = Number(contadoStr)
+    }
+
+    const efectivoEsperado = fondo + ventas.efectivo - gastosPeriodo.efectivo
+    const diferencia = contado === null ? null : contado - efectivoEsperado
+    const resultado = ventas.total - gastosPeriodo.total
+
+    if (!confirm(`¿Guardar el arqueo de ${etiquetaPeriodo}? Queda como snapshot y no se podrá editar ni borrar.`)) return
+
+    setGuardandoArqueo(true)
+    const payload = {
+      periodo_tipo: periodo,
+      desde: rango.desde,
+      hasta: rango.hasta,
+      fondo_inicial: fondo,
+      ventas_total: ventas.total,
+      ventas_efectivo: ventas.efectivo,
+      ventas_transferencia: ventas.transferencia,
+      ventas_sin_especificar: ventas.sinEspecificar,
+      ventas_envio: ventas.envio,
+      gastos_total: gastosPeriodo.total,
+      gastos_efectivo: gastosPeriodo.efectivo,
+      gastos_transferencia: gastosPeriodo.transferencia,
+      efectivo_esperado: efectivoEsperado,
+      efectivo_contado: contado,
+      diferencia,
+      resultado,
+      notas: notasArqueo.trim() || null,
+    }
+    const { error } = await supabase.from('arqueos').insert(payload)
+    setGuardandoArqueo(false)
+    if (error) { alert(`Error: ${error.message}`); return }
+    setFondoInicial('')
+    setEfectivoContado('')
+    setNotasArqueo('')
+    setArqueosRevision(v => v + 1)
+    alert('Arqueo guardado')
   }
 
   function abrirNuevo() {
@@ -804,6 +921,34 @@ export default function Admin() {
     : periodo === 'ano'
     ? 'Este año'
     : `${formatearFechaYMD(rangoVentas.desde)} al ${formatearFechaYMD(rangoVentas.hasta)}`
+
+  const fondoNum = fondoInicial.trim() === '' ? 0 : Number(fondoInicial.replace(',', '.'))
+  const fondo = Number.isFinite(fondoNum) ? fondoNum : 0
+  const contadoNum = efectivoContado.trim() === '' ? null : Number(efectivoContado.replace(',', '.'))
+  const contadoValido = contadoNum !== null && Number.isFinite(contadoNum) ? contadoNum : null
+  const efectivoEsperado = fondo + resumenVentas.efectivo - resumenGastos.efectivo
+  const transferenciasNetas = resumenVentas.transferencia - resumenGastos.transferencia
+  const resultadoFinal = resumenVentas.total - resumenGastos.total
+  const diferencia = contadoValido === null ? null : contadoValido - efectivoEsperado
+  const diferenciaTexto = diferencia === null
+    ? ''
+    : diferencia > 0
+    ? `Sobrante: ${formatearMoneda(diferencia)}`
+    : diferencia < 0
+    ? `Faltante: ${formatearMoneda(Math.abs(diferencia))}`
+    : 'Sin diferencia'
+  const diferenciaColor = diferencia === null ? '#334155' : diferencia > 0 ? '#16a34a' : diferencia < 0 ? '#dc2626' : '#334155'
+  const diferenciaFondo = diferencia === null ? '#f1f5f9' : diferencia > 0 ? '#dcfce7' : diferencia < 0 ? '#fee2e2' : '#f1f5f9'
+  const filasArqueo: Array<[string, number, boolean?]> = [
+    ['Ventas en efectivo', resumenVentas.efectivo],
+    ['Ventas por transferencia', resumenVentas.transferencia],
+    ['Gastos en efectivo', resumenGastos.efectivo],
+    ['Gastos por transferencia', resumenGastos.transferencia],
+    ['Fondo inicial', fondo],
+    ['Efectivo esperado', efectivoEsperado, true],
+    ['Transferencias netas', transferenciasNetas],
+    ['Resultado final (ventas - gastos)', resultadoFinal, true],
+  ]
 
   return (
     <div className="admin-wrap">
@@ -1430,6 +1575,108 @@ export default function Admin() {
                   </div>
                 )}
               </div>
+            </div>
+
+            <div className="admin-card" style={{marginTop:20}}>
+              <h2 className="admin-card-title">🧮 Arqueo de caja — {etiquetaPeriodo}</h2>
+              <div className="admin-grid2">
+                <div>
+                  <div className="admin-label">Fondo inicial ($, opcional)</div>
+                  <input className="admin-input" type="number" step="0.01" min="0"
+                    value={fondoInicial}
+                    onChange={e => setFondoInicial(e.target.value)}
+                    placeholder="0"/>
+                </div>
+                <div>
+                  <div className="admin-label">Efectivo contado ($)</div>
+                  <input className="admin-input" type="number" step="0.01" min="0"
+                    value={efectivoContado}
+                    onChange={e => setEfectivoContado(e.target.value)}
+                    placeholder="Opcional"/>
+                </div>
+              </div>
+
+              <div style={{marginTop:12}}>
+                {filasArqueo.map(([label, valor, destacado]) => (
+                  <div key={label} style={{
+                    display:'flex', justifyContent:'space-between', padding:'8px 0',
+                    borderBottom:'1px solid var(--admin-border)', fontWeight: destacado ? 700 : 400
+                  }}>
+                    <span>{label}</span>
+                    <span>{formatearMoneda(valor)}</span>
+                  </div>
+                ))}
+              </div>
+
+              {diferencia !== null && (
+                <div style={{
+                  marginTop:12, padding:'10px 12px', borderRadius:8,
+                  background:diferenciaFondo, color:diferenciaColor, fontWeight:600
+                }}>
+                  {diferenciaTexto}
+                </div>
+              )}
+
+              {resumenVentas.sinEspecificar > 0 && (
+                <div style={{
+                  marginTop:12, fontSize:13, color:'#b45309',
+                  background:'#fef3c7', padding:'8px 12px', borderRadius:8
+                }}>
+                  Pedidos sin método de pago (aparte, no entran en efectivo/transferencia):
+                  {' '}{resumenVentas.sinEspecificarCantidad} pedido{resumenVentas.sinEspecificarCantidad === 1 ? '' : 's'} por {formatearMoneda(resumenVentas.sinEspecificar)}.
+                </div>
+              )}
+
+              <div className="admin-label">Notas del arqueo (opcional)</div>
+              <textarea className="admin-input" style={{minHeight:70, resize:'vertical'}}
+                value={notasArqueo}
+                onChange={e => setNotasArqueo(e.target.value)}
+                placeholder="Observaciones del cierre"/>
+
+              <button className="admin-btn-primary" style={{marginTop:8, opacity: guardandoArqueo ? 0.6 : 1}}
+                onClick={guardarArqueo} disabled={guardandoArqueo}>
+                {guardandoArqueo ? 'Guardando...' : 'Guardar arqueo'}
+              </button>
+              <div style={{marginTop:8, fontSize:12, color:'var(--admin-text-muted)'}}>
+                El arqueo se guarda como snapshot: no se puede editar ni borrar.
+              </div>
+            </div>
+
+            <div className="admin-card" style={{marginTop:20}}>
+              <h2 className="admin-card-title">📚 Arqueos guardados ({arqueos.length})</h2>
+              {cargandoArqueos && (
+                <div style={{fontSize:13, color:'var(--admin-text-muted)'}}>Cargando arqueos...</div>
+              )}
+              {errorArqueos && <div style={{fontSize:13, color:'#dc2626'}}>{errorArqueos}</div>}
+              {arqueosPaginados && !cargandoArqueos && (
+                <div style={{fontSize:12, color:'var(--admin-text-muted)'}}>Más de 1000 arqueos: listado paginado.</div>
+              )}
+              {arqueos.length === 0 && !cargandoArqueos && !errorArqueos && (
+                <div className="admin-empty">Todavía no hay arqueos guardados</div>
+              )}
+              {arqueos.map(a => (
+                <details key={a.id} style={{
+                  border:'1px solid var(--admin-border)', borderRadius:10,
+                  padding:'10px 12px', marginTop:8
+                }}>
+                  <summary style={{cursor:'pointer', fontWeight:600}}>
+                    {formatearFechaYMD(a.desde)} al {formatearFechaYMD(a.hasta)} · Resultado {formatearMoneda(a.resultado)}
+                  </summary>
+                  <div style={{marginTop:10, fontSize:13, display:'grid', gap:4}}>
+                    <div>Ventas: {formatearMoneda(a.ventas_total)} (efectivo {formatearMoneda(a.ventas_efectivo)} · transferencia {formatearMoneda(a.ventas_transferencia)})</div>
+                    <div>Gastos: {formatearMoneda(a.gastos_total)} (efectivo {formatearMoneda(a.gastos_efectivo)} · transferencia {formatearMoneda(a.gastos_transferencia)})</div>
+                    <div>Fondo inicial: {formatearMoneda(a.fondo_inicial)} · Efectivo esperado: {formatearMoneda(a.efectivo_esperado)}</div>
+                    <div>
+                      Efectivo contado: {a.efectivo_contado === null ? 'No informado' : formatearMoneda(a.efectivo_contado)}
+                      {' '}· Diferencia: {a.diferencia === null ? '—' : formatearMoneda(a.diferencia)}
+                    </div>
+                    {a.ventas_sin_especificar > 0 && <div>Sin método de pago (aparte): {formatearMoneda(a.ventas_sin_especificar)}</div>}
+                    {a.ventas_envio > 0 && <div>De los cuales envío: {formatearMoneda(a.ventas_envio)}</div>}
+                    {a.notas && <div style={{fontStyle:'italic'}}>Notas: {a.notas}</div>}
+                    <div style={{color:'var(--admin-text-muted)'}}>Guardado: {new Date(a.created_at).toLocaleString('es-AR')}</div>
+                  </div>
+                </details>
+              ))}
             </div>
           </div>
         )}
