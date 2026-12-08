@@ -3,7 +3,6 @@
 --   - Normalización de pedidos.metodo_pago
 --   - Tabla gastos (CRUD, RLS solo authenticated)
 --   - Tabla arqueos (snapshot inmutable, RLS solo authenticated)
---   - Funciones SQL de agregación con límites en America/Argentina/Tucuman
 --   - Etapa (f) Transferencia en el checkout:
 --       config_pago, pedidos.comprobante_path, bucket privado "comprobantes" y policies
 --
@@ -148,137 +147,10 @@ grant select, insert on public.arqueos to authenticated;
 grant usage, select on sequence public.arqueos_id_seq to authenticated;
 
 -- ----------------------------------------------------------------------------
--- 4. Funciones de agregación (server-side, solo pedidos entregados)
---    Los límites de día se calculan en America/Argentina/Tucuman.
+-- 4. Etapa (f): transferencia en el checkout
 -- ----------------------------------------------------------------------------
 
-create or replace function public.ventas_resumen(p_desde date, p_hasta date)
-returns table (
-  pedidos         bigint,
-  total           numeric,
-  efectivo        numeric,
-  transferencia   numeric,
-  sin_especificar numeric,
-  envio           numeric
-)
-language sql
-stable
-security invoker
-set search_path = public
-as $$
-  with rango as (
-    select
-      (p_desde::timestamp at time zone 'America/Argentina/Tucuman') as desde_ts,
-      ((p_hasta + 1)::timestamp at time zone 'America/Argentina/Tucuman') as hasta_ts
-  )
-  select
-    count(*)::bigint,
-    coalesce(sum(p.total), 0)::numeric,
-    coalesce(sum(case when p.metodo_pago = 'efectivo' then p.total end), 0)::numeric,
-    coalesce(sum(case when p.metodo_pago = 'transferencia' then p.total end), 0)::numeric,
-    coalesce(sum(case when p.metodo_pago is null then p.total end), 0)::numeric,
-    coalesce(sum(p.envio), 0)::numeric
-  from public.pedidos p
-  cross join rango r
-  where p.estado = 'entregado'
-    and p.created_at >= r.desde_ts
-    and p.created_at < r.hasta_ts;
-$$;
-
-create or replace function public.ventas_por_dia(p_desde date, p_hasta date)
-returns table (
-  dia   date,
-  total numeric
-)
-language sql
-stable
-security invoker
-set search_path = public
-as $$
-  with rango as (
-    select
-      (p_desde::timestamp at time zone 'America/Argentina/Tucuman') as desde_ts,
-      ((p_hasta + 1)::timestamp at time zone 'America/Argentina/Tucuman') as hasta_ts
-  )
-  select
-    (p.created_at at time zone 'America/Argentina/Tucuman')::date as dia,
-    coalesce(sum(p.total), 0)::numeric as total
-  from public.pedidos p
-  cross join rango r
-  where p.estado = 'entregado'
-    and p.created_at >= r.desde_ts
-    and p.created_at < r.hasta_ts
-  group by 1
-  order by 1;
-$$;
-
-create or replace function public.ventas_top_productos(p_desde date, p_hasta date, p_limite integer default 10)
-returns table (
-  nombre   text,
-  cantidad bigint,
-  total    numeric
-)
-language sql
-stable
-security invoker
-set search_path = public
-as $$
-  with rango as (
-    select
-      (p_desde::timestamp at time zone 'America/Argentina/Tucuman') as desde_ts,
-      ((p_hasta + 1)::timestamp at time zone 'America/Argentina/Tucuman') as hasta_ts
-  )
-  select
-    i.nombre,
-    coalesce(sum(i.cantidad), 0)::bigint as cantidad,
-    coalesce(sum(i.precio * i.cantidad), 0)::numeric as total
-  from public.pedido_items i
-  join public.pedidos p on p.id = i.pedido_id
-  cross join rango r
-  where p.estado = 'entregado'
-    and p.created_at >= r.desde_ts
-    and p.created_at < r.hasta_ts
-  group by i.nombre
-  order by cantidad desc, total desc
-  limit greatest(coalesce(p_limite, 10), 1);
-$$;
-
-create or replace function public.gastos_resumen(p_desde date, p_hasta date)
-returns table (
-  total         numeric,
-  efectivo      numeric,
-  transferencia numeric
-)
-language sql
-stable
-security invoker
-set search_path = public
-as $$
-  select
-    coalesce(sum(g.monto), 0)::numeric,
-    coalesce(sum(case when g.metodo_pago = 'efectivo' then g.monto end), 0)::numeric,
-    coalesce(sum(case when g.metodo_pago = 'transferencia' then g.monto end), 0)::numeric
-  from public.gastos g
-  where g.fecha >= p_desde
-    and g.fecha <= p_hasta;
-$$;
-
--- Solo usuarios autenticados pueden invocar las funciones.
-revoke all on function public.ventas_resumen(date, date) from public, anon;
-revoke all on function public.ventas_por_dia(date, date) from public, anon;
-revoke all on function public.ventas_top_productos(date, date, integer) from public, anon;
-revoke all on function public.gastos_resumen(date, date) from public, anon;
-
-grant execute on function public.ventas_resumen(date, date) to authenticated;
-grant execute on function public.ventas_por_dia(date, date) to authenticated;
-grant execute on function public.ventas_top_productos(date, date, integer) to authenticated;
-grant execute on function public.gastos_resumen(date, date) to authenticated;
-
--- ----------------------------------------------------------------------------
--- 5. Etapa (f): transferencia en el checkout
--- ----------------------------------------------------------------------------
-
--- 5.1. Datos de pago que muestra el checkout (fila única id = 1).
+-- 4.1. Datos de pago que muestra el checkout (fila única id = 1).
 create table if not exists public.config_pago (
   id         integer primary key default 1 check (id = 1),
   titular    text not null default '',
@@ -317,11 +189,11 @@ create policy "config_pago_update_authenticated"
 grant select on public.config_pago to anon, authenticated;
 grant insert, update on public.config_pago to authenticated;
 
--- 5.2. Ruta del comprobante subido al bucket privado.
+-- 4.2. Ruta del comprobante subido al bucket privado.
 alter table public.pedidos
   add column if not exists comprobante_path text;
 
--- 5.3. Bucket privado "comprobantes" (máx. 5 MB, solo imagen/PDF).
+-- 4.3. Bucket privado "comprobantes" (máx. 5 MB, solo imagen/PDF).
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'comprobantes',
@@ -335,7 +207,7 @@ on conflict (id) do update
       file_size_limit = excluded.file_size_limit,
       allowed_mime_types = excluded.allowed_mime_types;
 
--- 5.4. Policies de Storage.
+-- 4.4. Policies de Storage.
 -- Subida permitida a anon (checkout) y authenticated.
 drop policy if exists "comprobantes_insert_anon" on storage.objects;
 create policy "comprobantes_insert_anon"

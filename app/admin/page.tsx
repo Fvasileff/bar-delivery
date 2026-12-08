@@ -35,6 +35,19 @@ function etiquetaMetodoPago(metodo: string | null | undefined) {
 type PeriodoVentas = 'hoy' | 'semana' | 'mes' | 'ano' | 'personalizado'
 
 const MESES = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']
+const CATEGORIAS_GASTO = [
+  { valor: 'insumos', etiqueta: 'Insumos / mercadería' },
+  { valor: 'sueldos', etiqueta: 'Sueldos' },
+  { valor: 'alquiler', etiqueta: 'Alquiler' },
+  { valor: 'servicios', etiqueta: 'Servicios' },
+  { valor: 'impuestos', etiqueta: 'Impuestos' },
+  { valor: 'otros', etiqueta: 'Otros' },
+] as const
+
+function etiquetaCategoriaGasto(categoria: string | null | undefined) {
+  return CATEGORIAS_GASTO.find(c => c.valor === categoria)?.etiqueta ?? (categoria || 'Otros')
+}
+
 const TZ_TUCUMAN = 'America/Argentina/Tucuman'
 const OFFSET_TUCUMAN = '-03:00'
 
@@ -136,6 +149,16 @@ export default function Admin() {
   const [errorVentas, setErrorVentas] = useState<string | null>(null)
   const [ventasPaginadas, setVentasPaginadas] = useState(false)
   const [ventasRevision, setVentasRevision] = useState(0)
+  const [gastos, setGastos] = useState<any[]>([])
+  const [cargandoGastos, setCargandoGastos] = useState(false)
+  const [errorGastos, setErrorGastos] = useState<string | null>(null)
+  const [gastosPaginados, setGastosPaginados] = useState(false)
+  const [gastosRevision, setGastosRevision] = useState(0)
+  const [editandoGasto, setEditandoGasto] = useState<number | null>(null)
+  const [formGasto, setFormGasto] = useState({
+    fecha: hoyTucuman(), concepto: '', categoria: 'insumos',
+    monto: '', metodo_pago: 'efectivo', notas: ''
+  })
   const [ahora, setAhora] = useState(Date.now())
 
   const [busqueda, setBusqueda] = useState('')
@@ -407,6 +430,133 @@ export default function Admin() {
     return () => { activo = false }
   }, [tab, periodo, desdePersonalizado, hastaPersonalizado, ventasRevision])
 
+  useEffect(() => {
+    if (tab !== 'ventas') return
+    let activo = true
+    const rango = obtenerRango(periodo, desdePersonalizado, hastaPersonalizado)
+
+    async function cargarGastos() {
+      setCargandoGastos(true)
+      setErrorGastos(null)
+      try {
+        const pageSize = 1000
+        const maxPaginas = 100
+        let desdeFila = 0
+        let paginas = 0
+        let acumulado: any[] = []
+        let huboPaginaCompleta = false
+
+        while (true) {
+          const { data, error } = await supabase
+            .from('gastos')
+            .select('id,fecha,concepto,categoria,monto,metodo_pago,notas,created_at')
+            .gte('fecha', rango.desde)
+            .lte('fecha', rango.hasta)
+            .order('fecha', { ascending: false })
+            .order('created_at', { ascending: false })
+            .range(desdeFila, desdeFila + pageSize - 1)
+
+          if (error) throw error
+          const lote = data || []
+          acumulado = acumulado.concat(lote)
+          paginas += 1
+          if (lote.length === pageSize) huboPaginaCompleta = true
+          if (lote.length < pageSize || paginas >= maxPaginas) break
+          desdeFila += pageSize
+        }
+
+        if (!activo) return
+        setGastos(acumulado)
+        setGastosPaginados(huboPaginaCompleta)
+      } catch (e: any) {
+        if (!activo) return
+        setGastos([])
+        setErrorGastos('No se pudieron cargar los gastos del período. Intentá de nuevo.')
+        console.error('Error cargando gastos:', e)
+      } finally {
+        if (activo) setCargandoGastos(false)
+      }
+    }
+
+    cargarGastos()
+    return () => { activo = false }
+  }, [tab, periodo, desdePersonalizado, hastaPersonalizado, gastosRevision])
+
+  function resumirGastos(lista: any[]) {
+    let total = 0, efectivo = 0, transferencia = 0
+    lista.forEach(g => {
+      const monto = Number(g.monto) || 0
+      total += monto
+      if (g.metodo_pago === 'efectivo') efectivo += monto
+      else if (g.metodo_pago === 'transferencia') transferencia += monto
+    })
+    return { total, efectivo, transferencia, cantidad: lista.length }
+  }
+
+  function abrirEditarGasto(g: any) {
+    setEditandoGasto(g.id)
+    setFormGasto({
+      fecha: g.fecha,
+      concepto: g.concepto || '',
+      categoria: g.categoria || 'otros',
+      monto: String(g.monto ?? ''),
+      metodo_pago: g.metodo_pago === 'transferencia' ? 'transferencia' : 'efectivo',
+      notas: g.notas || '',
+    })
+  }
+
+  function cancelarGasto() {
+    setEditandoGasto(null)
+    setFormGasto({
+      fecha: hoyTucuman(), concepto: '', categoria: 'insumos',
+      monto: '', metodo_pago: 'efectivo', notas: ''
+    })
+  }
+
+  async function guardarGasto() {
+    const concepto = formGasto.concepto.trim()
+    const montoStr = formGasto.monto.trim().replace(',', '.')
+    if (!concepto) { alert('Completá el concepto del gasto'); return }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(formGasto.fecha) || parseYMD(formGasto.fecha) === null) {
+      alert('Ingresá una fecha válida'); return
+    }
+    if (!/^\d+(\.\d{1,2})?$/.test(montoStr)) {
+      alert('El monto debe ser positivo y tener como máximo 2 decimales'); return
+    }
+    const monto = Number(montoStr)
+    if (!Number.isFinite(monto) || monto <= 0) {
+      alert('El monto debe ser mayor a 0'); return
+    }
+    if (formGasto.metodo_pago !== 'efectivo' && formGasto.metodo_pago !== 'transferencia') {
+      alert('Elegí un método de pago válido'); return
+    }
+
+    const payload = {
+      fecha: formGasto.fecha,
+      concepto,
+      categoria: formGasto.categoria,
+      monto,
+      metodo_pago: formGasto.metodo_pago,
+      notas: formGasto.notas.trim() || null,
+    }
+
+    const result = editandoGasto !== null
+      ? await supabase.from('gastos').update(payload).eq('id', editandoGasto)
+      : await supabase.from('gastos').insert(payload)
+
+    if (result.error) { alert(`Error: ${result.error.message}`); return }
+    cancelarGasto()
+    setGastosRevision(v => v + 1)
+  }
+
+  async function borrarGasto(g: any) {
+    if (!confirm(`¿Borrar el gasto "${g.concepto}" de ${formatearFechaYMD(g.fecha)}?`)) return
+    const { error } = await supabase.from('gastos').delete().eq('id', g.id)
+    if (error) { alert(`Error: ${error.message}`); return }
+    if (editandoGasto === g.id) cancelarGasto()
+    setGastosRevision(v => v + 1)
+  }
+
   function abrirNuevo() {
     setEditando(null)
     setForm({ nombre:'', descripcion:'', precio:'', emoji:'🍽️', categoria_id: categorias[0]?.id?.toString() || '' })
@@ -641,6 +791,7 @@ export default function Admin() {
 
   const rangoVentas = obtenerRango(periodo, desdePersonalizado, hastaPersonalizado)
   const resumenVentas = resumirVentas(pedidosVentas)
+  const resumenGastos = resumirGastos(gastos)
   const top = topProductos(pedidosVentas)
   const { puntos: barras, porMes: barrasPorMes } = puntosVentas(pedidosVentas, rangoVentas.desde, rangoVentas.hasta)
   const maxBar = barras.length > 0 ? Math.max(...barras.map(b => b.valor), 1) : 1
@@ -1163,6 +1314,122 @@ export default function Admin() {
                   ))}
                 </div>
               )}
+            </div>
+
+            <div className="admin-card" style={{marginTop:20}}>
+              <h2 className="admin-card-title">🧾 Gastos del período</h2>
+              <div className="admin-stats-grid">
+                <div className="admin-stat-card">
+                  <div className="admin-stat-label">Total gastos</div>
+                  <div className="admin-stat-value">{formatearMoneda(resumenGastos.total)}</div>
+                  <div className="admin-stat-sub">{resumenGastos.cantidad} gasto{resumenGastos.cantidad === 1 ? '' : 's'} registrado{resumenGastos.cantidad === 1 ? '' : 's'}</div>
+                </div>
+                <div className="admin-stat-card">
+                  <div className="admin-stat-label">Gastos en efectivo</div>
+                  <div className="admin-stat-value">{formatearMoneda(resumenGastos.efectivo)}</div>
+                </div>
+                <div className="admin-stat-card">
+                  <div className="admin-stat-label">Gastos por transferencia</div>
+                  <div className="admin-stat-value">{formatearMoneda(resumenGastos.transferencia)}</div>
+                </div>
+              </div>
+              {cargandoGastos && (
+                <div style={{marginTop:8, fontSize:13, color:'var(--admin-text-muted)'}}>Cargando gastos...</div>
+              )}
+              {errorGastos && (
+                <div style={{marginTop:8, fontSize:13, color:'#dc2626'}}>{errorGastos}</div>
+              )}
+              {gastosPaginados && !cargandoGastos && (
+                <div style={{marginTop:8, fontSize:12, color:'var(--admin-text-muted)'}}>
+                  Período con más de 1000 gastos: los datos se cargaron paginados.
+                </div>
+              )}
+            </div>
+
+            <div className="admin-dashboard-grid">
+              <div className="admin-card">
+                <h2 className="admin-card-title">
+                  <span>{editandoGasto !== null ? 'Editar gasto' : 'Nuevo gasto'}</span>
+                </h2>
+
+                <div className="admin-label">Fecha</div>
+                <input className="admin-input" type="date" value={formGasto.fecha}
+                  onChange={e => setFormGasto({...formGasto, fecha: e.target.value})}/>
+
+                <div className="admin-label">Concepto</div>
+                <input className="admin-input" value={formGasto.concepto}
+                  onChange={e => setFormGasto({...formGasto, concepto: e.target.value})}
+                  placeholder="Compra de bebidas"/>
+
+                <div className="admin-grid2">
+                  <div>
+                    <div className="admin-label">Categoría</div>
+                    <select className="admin-input" value={formGasto.categoria}
+                      onChange={e => setFormGasto({...formGasto, categoria: e.target.value})}>
+                      {CATEGORIAS_GASTO.map(c => <option key={c.valor} value={c.valor}>{c.etiqueta}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="admin-label">Monto ($)</div>
+                    <input className="admin-input" type="number" step="0.01" min="0.01"
+                      value={formGasto.monto}
+                      onChange={e => setFormGasto({...formGasto, monto: e.target.value})}
+                      placeholder="1500,50"/>
+                  </div>
+                </div>
+
+                <div className="admin-label">Método de pago</div>
+                <select className="admin-input" value={formGasto.metodo_pago}
+                  onChange={e => setFormGasto({...formGasto, metodo_pago: e.target.value})}>
+                  <option value="efectivo">Efectivo</option>
+                  <option value="transferencia">Transferencia</option>
+                </select>
+
+                <div className="admin-label">Notas (opcional)</div>
+                <textarea className="admin-input" style={{minHeight:70, resize:'vertical'}}
+                  value={formGasto.notas}
+                  onChange={e => setFormGasto({...formGasto, notas: e.target.value})}
+                  placeholder="Detalle libre del gasto"/>
+
+                <div style={{display:'flex', gap:8, marginTop:8}}>
+                  <button className="admin-btn-primary" onClick={guardarGasto}>
+                    {editandoGasto !== null ? 'Guardar cambios' : 'Agregar gasto'}
+                  </button>
+                  {editandoGasto !== null && (
+                    <button className="admin-btn-secondary" onClick={cancelarGasto}>Cancelar</button>
+                  )}
+                </div>
+              </div>
+
+              <div className="admin-card">
+                <div className="admin-card-title">
+                  <span>Gastos ({gastos.length})</span>
+                </div>
+                {gastos.length === 0 ? (
+                  <div className="admin-empty">Sin gastos registrados en este período</div>
+                ) : (
+                  <div style={{maxHeight:'70vh', overflowY:'auto'}}>
+                    {gastos.map(g => (
+                      <div key={g.id} className="admin-prod-row" style={{alignItems:'flex-start'}}>
+                        <div className="prod-details">
+                          <div className="name">{g.concepto}</div>
+                          <div className="meta">
+                            {formatearFechaYMD(g.fecha)} · {etiquetaCategoriaGasto(g.categoria)} · {etiquetaMetodoPago(g.metodo_pago)}
+                          </div>
+                          {g.notas && <div className="meta" style={{fontStyle:'italic'}}>{g.notas}</div>}
+                        </div>
+                        <div style={{fontWeight:700, fontSize:15, marginRight:12, whiteSpace:'nowrap'}}>
+                          {formatearMoneda(g.monto)}
+                        </div>
+                        <div className="admin-prod-actions">
+                          <button className="admin-btn-small" onClick={() => abrirEditarGasto(g)}>Editar</button>
+                          <button className="admin-btn-small" style={{background:'#fee2e2', color:'#dc2626'}} onClick={() => borrarGasto(g)}>Borrar</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
