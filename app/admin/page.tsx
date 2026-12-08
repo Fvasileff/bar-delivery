@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { formatearMoneda, formatearMonedaCompacta } from '@/lib/format'
 import { usePointerSort } from './use-pointer-sort'
 import './admin.css'
 
@@ -31,6 +32,57 @@ function etiquetaMetodoPago(metodo: string | null | undefined) {
   return 'Sin especificar'
 }
 
+type PeriodoVentas = 'hoy' | 'semana' | 'mes' | 'ano' | 'personalizado'
+
+const MESES = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']
+
+function inicioDia(d: Date) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate())
+}
+
+function sumarDias(d: Date, dias: number) {
+  const x = inicioDia(d)
+  x.setDate(x.getDate() + dias)
+  return x
+}
+
+function fechaInput(d: Date) {
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${mm}-${dd}`
+}
+
+function parseFechaInput(valor: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor)
+  if (!m) return null
+  const fecha = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  return Number.isNaN(fecha.getTime()) ? null : fecha
+}
+
+function obtenerRango(periodo: PeriodoVentas, desdeStr: string, hastaStr: string) {
+  const hoy = inicioDia(new Date())
+  if (periodo === 'hoy') return { desde: hoy, hasta: hoy }
+  if (periodo === 'semana') {
+    const desplazamiento = (hoy.getDay() + 6) % 7
+    const desde = sumarDias(hoy, -desplazamiento)
+    return { desde, hasta: sumarDias(desde, 6) }
+  }
+  if (periodo === 'mes') {
+    const desde = new Date(hoy.getFullYear(), hoy.getMonth(), 1)
+    const hasta = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0)
+    return { desde, hasta }
+  }
+  if (periodo === 'ano') {
+    return {
+      desde: new Date(hoy.getFullYear(), 0, 1),
+      hasta: new Date(hoy.getFullYear(), 11, 31),
+    }
+  }
+  const desde = parseFechaInput(desdeStr) ?? hoy
+  const hasta = parseFechaInput(hastaStr) ?? desde
+  return hasta >= desde ? { desde, hasta } : { desde: hasta, hasta: desde }
+}
+
 export default function Admin() {
   const [categorias, setCategorias] = useState<Categoria[]>([])
   const [productos, setProductos] = useState<Producto[]>([])
@@ -48,7 +100,9 @@ export default function Admin() {
   const [imagenPreview, setImagenPreview] = useState<string>('')
   const [subiendoImagen, setSubiendoImagen] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [periodo, setPeriodo] = useState<'hoy'|'mes'|'ano'>('hoy')
+  const [periodo, setPeriodo] = useState<PeriodoVentas>('hoy')
+  const [desdePersonalizado, setDesdePersonalizado] = useState(() => fechaInput(new Date()))
+  const [hastaPersonalizado, setHastaPersonalizado] = useState(() => fechaInput(new Date()))
   const [ahora, setAhora] = useState(Date.now())
 
   const [busqueda, setBusqueda] = useState('')
@@ -210,18 +264,26 @@ export default function Admin() {
     return peds || []
   }
 
-  function filtrarPorPeriodo(periodo: 'hoy'|'mes'|'ano') {
-    const hoy = new Date()
+  function ventasDelRango(desde: Date, hasta: Date) {
+    const fin = sumarDias(hasta, 1)
     return pedidos.filter(p => {
+      if (p.estado !== 'entregado') return false
       const f = new Date(p.created_at)
-      if (periodo === 'hoy') return f.toDateString() === hoy.toDateString()
-      if (periodo === 'mes') return f.getMonth() === hoy.getMonth() && f.getFullYear() === hoy.getFullYear()
-      return f.getFullYear() === hoy.getFullYear()
+      return f >= inicioDia(desde) && f < fin
     })
   }
 
-  function sumarTotal(peds: any[]) {
-    return peds.reduce((acc, p) => acc + (p.total || 0), 0)
+  function resumirVentas(peds: any[]) {
+    let total = 0, efectivo = 0, transferencia = 0, sinEspecificar = 0, envio = 0
+    peds.forEach(p => {
+      const t = p.total || 0
+      total += t
+      envio += p.envio || 0
+      if (p.metodo_pago === 'efectivo') efectivo += t
+      else if (p.metodo_pago === 'transferencia') transferencia += t
+      else sinEspecificar += t
+    })
+    return { total, efectivo, transferencia, sinEspecificar, envio, pedidos: peds.length }
   }
 
   function topProductos(peds: any[]) {
@@ -234,15 +296,31 @@ export default function Admin() {
     return Object.values(mapa).sort((a, b) => b.cantidad - a.cantidad)
   }
 
-  function grafico(peds: any[], porMes: boolean) {
-    const meses = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']
-    const mapa: Record<string, number> = {}
+  function puntosVentas(peds: any[], desde: Date, hasta: Date) {
+    const dias = Math.round((inicioDia(hasta).getTime() - inicioDia(desde).getTime()) / 86400000) + 1
+    const porMes = dias > 62
+    const acumulado = new Map<string, number>()
     peds.forEach(p => {
       const f = new Date(p.created_at)
-      const key = porMes ? meses[f.getMonth()] : f.toLocaleDateString('es-AR', { day:'2-digit', month:'2-digit' })
-      mapa[key] = (mapa[key] || 0) + (p.total || 0)
+      const key = porMes ? `${f.getFullYear()}-${f.getMonth()}` : fechaInput(f)
+      acumulado.set(key, (acumulado.get(key) || 0) + (p.total || 0))
     })
-    return Object.entries(mapa)
+    const puntos: { label: string; valor: number }[] = []
+    if (porMes) {
+      let cursor = new Date(desde.getFullYear(), desde.getMonth(), 1)
+      while (cursor <= hasta) {
+        const key = `${cursor.getFullYear()}-${cursor.getMonth()}`
+        puntos.push({ label: MESES[cursor.getMonth()], valor: acumulado.get(key) || 0 })
+        cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1)
+      }
+    } else {
+      for (let cursor = inicioDia(desde); cursor <= inicioDia(hasta); cursor = sumarDias(cursor, 1)) {
+        const key = fechaInput(cursor)
+        const label = `${String(cursor.getDate()).padStart(2, '0')}/${String(cursor.getMonth() + 1).padStart(2, '0')}`
+        puntos.push({ label, valor: acumulado.get(key) || 0 })
+      }
+    }
+    return { puntos, porMes }
   }
 
   function abrirNuevo() {
@@ -424,9 +502,25 @@ export default function Admin() {
     cargarDatos()
   }
 
-  async function cambiarEstado(id: number, estado: string) {
-    await supabase.from('pedidos').update({ estado }).eq('id', id)
-    cargarDatos()
+  async function actualizarMetodoPago(id: number, metodo: string) {
+    const valor = metodo === 'efectivo' || metodo === 'transferencia' ? metodo : null
+    const { error } = await supabase.from('pedidos').update({ metodo_pago: valor }).eq('id', id)
+    if (error) { alert(`Error: ${error.message}`); return }
+    setPedidos(prev => prev.map(p => p.id === id ? { ...p, metodo_pago: valor } : p))
+  }
+
+  async function cambiarEstado(id: number, estado: string, metodoActual: string | null) {
+    if (estado === 'entregado' && metodoActual !== 'efectivo' && metodoActual !== 'transferencia') {
+      alert('Elegí el método de pago (efectivo o transferencia) antes de finalizar el pedido.')
+      return
+    }
+    // Al finalizar, confirmamos el método elegido por el cliente en el mismo update:
+    // si el update de metodo_pago falla, el pedido no cambia de estado.
+    const cambios: { estado: string; metodo_pago?: string } = { estado }
+    if (estado === 'entregado') cambios.metodo_pago = metodoActual as string
+    const { error } = await supabase.from('pedidos').update(cambios).eq('id', id)
+    if (error) { alert(`Error: ${error.message}`); return }
+    setPedidos(prev => prev.map(p => p.id === id ? { ...p, ...cambios } : p))
   }
 
   async function guardarConfig() {
@@ -461,13 +555,21 @@ export default function Admin() {
     return true
   })
 
-  const pedsHoy = filtrarPorPeriodo('hoy')
-  const pedsMes = filtrarPorPeriodo('mes')
-  const pedsAno = filtrarPorPeriodo('ano')
-  const pedsFiltro = filtrarPorPeriodo(periodo)
-  const top = topProductos(pedsFiltro)
-  const barras = grafico(periodo === 'ano' ? pedsAno : pedsMes, periodo === 'ano')
-  const maxBar = barras.length > 0 ? Math.max(...barras.map(b => b[1])) : 1
+  const rangoVentas = obtenerRango(periodo, desdePersonalizado, hastaPersonalizado)
+  const pedsVentas = ventasDelRango(rangoVentas.desde, rangoVentas.hasta)
+  const resumenVentas = resumirVentas(pedsVentas)
+  const top = topProductos(pedsVentas)
+  const { puntos: barras, porMes: barrasPorMes } = puntosVentas(pedsVentas, rangoVentas.desde, rangoVentas.hasta)
+  const maxBar = barras.length > 0 ? Math.max(...barras.map(b => b.valor), 1) : 1
+  const etiquetaPeriodo = periodo === 'hoy'
+    ? 'Hoy'
+    : periodo === 'semana'
+    ? 'Esta semana'
+    : periodo === 'mes'
+    ? 'Este mes'
+    : periodo === 'ano'
+    ? 'Este año'
+    : `${rangoVentas.desde.toLocaleDateString('es-AR')} al ${rangoVentas.hasta.toLocaleDateString('es-AR')}`
 
   return (
     <div className="admin-wrap">
@@ -763,7 +865,7 @@ export default function Admin() {
                       <div className="admin-pedido-header">
                         <div className="admin-pedido-info">
                           <div className="admin-pedido-num-time">
-                            <span className="admin-pedido-number">#{p.numero}</span>
+                            <span className="admin-pedido-number">{p.numero}</span>
                             <span className="admin-pedido-time">⏱ {tiempoRelativo(p.created_at)}</span>
                           </div>
                           <div className="admin-pedido-customer">{p.cliente_nombre} · {p.cliente_tel}</div>
@@ -800,6 +902,20 @@ export default function Admin() {
                         </div>
                       </div>
 
+                      <div style={{display:'flex', alignItems:'center', gap:8, margin:'8px 0', flexWrap:'wrap'}}>
+                        <span style={{fontSize:12, fontWeight:600, color:'var(--admin-text-muted)'}}>Método de pago:</span>
+                        <select
+                          className="admin-input"
+                          style={{maxWidth:200, padding:'6px 8px'}}
+                          value={p.metodo_pago === 'efectivo' || p.metodo_pago === 'transferencia' ? p.metodo_pago : ''}
+                          onChange={e => actualizarMetodoPago(p.id, e.target.value)}
+                        >
+                          <option value="">Sin especificar</option>
+                          <option value="efectivo">Efectivo</option>
+                          <option value="transferencia">Transferencia</option>
+                        </select>
+                      </div>
+
                     {/* Agrupamos las acciones en un contenedor exclusivo */}
                       <div className="admin-pedido-acciones-box">
                         <div className="admin-pedido-estados">
@@ -807,7 +923,7 @@ export default function Admin() {
                             <button 
                               key={e} 
                               className={`admin-btn-estado estado-${e.replace(' ','-')} ${p.estado===e?'active':''}`}
-                              onClick={() => cambiarEstado(p.id, e)}
+                              onClick={() => cambiarEstado(p.id, e, p.metodo_pago)}
                             >
                               {e.toUpperCase()}
                             </button>
@@ -828,55 +944,96 @@ export default function Admin() {
         {tab === 'ventas' && (
           <div>
             <div className="admin-card" style={{marginBottom: 20}}>
-              <div style={{display:'flex', gap:8}}>
-                {(['hoy','mes','ano'] as const).map(p => (
-                  <button key={p} onClick={() => setPeriodo(p)}
+              <div style={{display:'flex', gap:8, flexWrap:'wrap'}}>
+                {([
+                  ['hoy','Hoy'],
+                  ['semana','Semana'],
+                  ['mes','Mes'],
+                  ['ano','Año'],
+                  ['personalizado','Personalizado'],
+                ] as const).map(([valor, etiqueta]) => (
+                  <button key={valor} onClick={() => setPeriodo(valor)}
                     className="admin-btn-small"
                     style={{
-                      background: periodo===p?'var(--admin-bg-header)':'#ffffff',
-                      color: periodo===p?'#ffffff':'#334155',
+                      background: periodo===valor?'var(--admin-bg-header)':'#ffffff',
+                      color: periodo===valor?'#ffffff':'#334155',
                       border: '1px solid var(--admin-border)'
                     }}
                   >
-                    {p === 'hoy' ? 'Hoy' : p === 'mes' ? 'Este mes' : 'Este año'}
+                    {etiqueta}
                   </button>
                 ))}
+              </div>
+
+              {periodo === 'personalizado' && (
+                <div style={{display:'flex', gap:12, marginTop:12, flexWrap:'wrap'}}>
+                  <div>
+                    <div className="admin-label">Desde</div>
+                    <input className="admin-input" type="date" value={desdePersonalizado}
+                      max={hastaPersonalizado}
+                      onChange={e => setDesdePersonalizado(e.target.value)} />
+                  </div>
+                  <div>
+                    <div className="admin-label">Hasta</div>
+                    <input className="admin-input" type="date" value={hastaPersonalizado}
+                      min={desdePersonalizado}
+                      onChange={e => setHastaPersonalizado(e.target.value)} />
+                  </div>
+                </div>
+              )}
+
+              <div style={{marginTop:12, fontSize:13, color:'var(--admin-text-muted)'}}>
+                Período: {etiquetaPeriodo} · {resumenVentas.pedidos} pedido{resumenVentas.pedidos === 1 ? '' : 's'} entregado{resumenVentas.pedidos === 1 ? '' : 's'}
               </div>
             </div>
 
             <div className="admin-stats-grid">
-              {[
-                { label:'Ventas Hoy', peds: pedsHoy },
-                { label:'Ventas Mes', peds: pedsMes },
-                { label:'Ventas Año', peds: pedsAno },
-              ].map(({ label, peds }) => (
-                <div key={label} className="admin-stat-card">
-                  <div className="admin-stat-label">{label}</div>
-                  <div className="admin-stat-value">${sumarTotal(peds).toLocaleString('es-AR')}</div>
-                  <div className="admin-stat-sub">{peds.length} pedidos finalizados</div>
+              <div className="admin-stat-card">
+                <div className="admin-stat-label">Total vendido</div>
+                <div className="admin-stat-value">{formatearMoneda(resumenVentas.total)}</div>
+                <div className="admin-stat-sub">{resumenVentas.pedidos} pedidos finalizados</div>
+              </div>
+              <div className="admin-stat-card">
+                <div className="admin-stat-label">En efectivo</div>
+                <div className="admin-stat-value">{formatearMoneda(resumenVentas.efectivo)}</div>
+                <div className="admin-stat-sub">Ventas cobradas en efectivo</div>
+              </div>
+              <div className="admin-stat-card">
+                <div className="admin-stat-label">Por transferencia</div>
+                <div className="admin-stat-value">{formatearMoneda(resumenVentas.transferencia)}</div>
+                <div className="admin-stat-sub">Ventas cobradas por transferencia</div>
+              </div>
+              <div className="admin-stat-card">
+                <div className="admin-stat-label">De los cuales envío</div>
+                <div className="admin-stat-value">{formatearMoneda(resumenVentas.envio)}</div>
+                <div className="admin-stat-sub">Incluido en el total, no se resta</div>
+              </div>
+              {resumenVentas.sinEspecificar > 0 && (
+                <div className="admin-stat-card">
+                  <div className="admin-stat-label">Sin método especificado</div>
+                  <div className="admin-stat-value">{formatearMoneda(resumenVentas.sinEspecificar)}</div>
+                  <div className="admin-stat-sub">Pedidos finalizados sin método de pago</div>
                 </div>
-              ))}
+              )}
             </div>
 
             <div className="admin-card">
               <h2 className="admin-card-title">
-                {periodo === 'ano' ? 'Ventas por mes' : 'Ventas por día (mes actual)'}
+                {barrasPorMes ? 'Ventas por mes' : 'Ventas por día'}
               </h2>
-              {barras.length === 0 ? (
-                <div className="admin-empty">Sin datos de ventas registrados para este período</div>
+              {resumenVentas.pedidos === 0 ? (
+                <div className="admin-empty">Sin ventas registradas para este período</div>
               ) : (
                 <div className="admin-chart-container">
                   <div className="admin-chart-bar-group" style={{ minWidth: barras.length * 52 }}>
-                    {barras.map(([label, valor]) => (
-                      <div key={label} className="admin-chart-bar-wrapper">
-                        <div className="admin-chart-value">
-                          ${valor >= 1000 ? Math.round(valor/1000)+'k' : valor}
-                        </div>
+                    {barras.map((punto, i) => (
+                      <div key={`${punto.label}-${i}`} className="admin-chart-bar-wrapper">
+                        <div className="admin-chart-value">{formatearMonedaCompacta(punto.valor)}</div>
                         <div 
                           className="admin-chart-bar" 
-                          style={{ height: `${Math.max(8, (valor/maxBar)*150)}px` }}
+                          style={{ height: `${Math.max(8, (punto.valor/maxBar)*150)}px` }}
                         />
-                        <div className="admin-chart-label">{label}</div>
+                        <div className="admin-chart-label">{punto.label}</div>
                       </div>
                     ))}
                   </div>
@@ -886,7 +1043,7 @@ export default function Admin() {
 
             <div className="admin-card">
               <h2 className="admin-card-title">
-                🏆 Productos Más Vendidos — {periodo === 'hoy' ? 'Hoy' : periodo === 'mes' ? 'Este Mes' : 'Este Año'}
+                🏆 Productos más vendidos — {etiquetaPeriodo}
               </h2>
               {top.length === 0 ? (
                 <div className="admin-empty">Sin estadísticas disponibles</div>
@@ -907,7 +1064,7 @@ export default function Admin() {
                         <div className="name">{p.nombre}</div>
                         <div className="meta">{p.cantidad} unidades vendidas</div>
                       </div>
-                      <div style={{fontWeight:700, fontSize:15}}>${p.total.toLocaleString('es-AR')}</div>
+                      <div style={{fontWeight:700, fontSize:15}}>{formatearMoneda(p.total)}</div>
                     </div>
                   ))}
                 </div>
@@ -1024,7 +1181,7 @@ export default function Admin() {
             </div>
             
             <div className="ticket-section" style={{ textAlign: 'center', fontSize: '18px', fontWeight: 'bold' }}>
-              PEDIDO #{pedidoParaImprimir.numero}
+              PEDIDO {pedidoParaImprimir.numero}
             </div>
 
             <div className="ticket-section">
