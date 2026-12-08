@@ -14,9 +14,14 @@ export async function GET() {
     .eq('activo', true)
     .order('orden', { ascending: true })
 
+  const { data: configuracion, error: errorConfig } = await supabase
+    .from('configuracion')
+    .select('*')
+    .single()
+
   if (errorCats || errorProds) {
     return NextResponse.json({ error: 'Error al obtener el menú' }, { status: 500 })
   }
 
-  return NextResponse.json({ categorias, productos })
+  return NextResponse.json({ categorias, productos, configuracion })
 }

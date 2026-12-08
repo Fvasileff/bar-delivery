@@ -2,13 +2,8 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { createBrowserClient } from '@supabase/ssr'  // ← cambiá esto
+import { supabase } from '@/lib/supabase'
 
-// createBrowserClient maneja las cookies correctamente
-const supabase = createBrowserClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 export default function Login() {
   const [usuario, setUsuario] = useState('')
   const [password, setPassword] = useState('')

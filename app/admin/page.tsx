@@ -13,7 +13,7 @@ interface Producto {
 }
 interface Configuracion {
   id: number; nombre_bar: string; costo_envio: number
-  pedido_minimo: number; abierto: boolean
+  pedido_minimo: number; esta_abierto: boolean
   horario_apertura: string; horario_cierre: string
 }
 
@@ -23,6 +23,12 @@ function tiempoRelativo(fecha: string) {
   if (diff < 3600) return `hace ${Math.floor(diff / 60)} min`
   if (diff < 86400) return `hace ${Math.floor(diff / 3600)} hs`
   return `hace ${Math.floor(diff / 86400)} día${Math.floor(diff / 86400) > 1 ? 's' : ''}`
+}
+
+function etiquetaMetodoPago(metodo: string | null | undefined) {
+  if (metodo === 'efectivo') return 'Efectivo'
+  if (metodo === 'transferencia') return 'Transferencia'
+  return 'Sin especificar'
 }
 
 export default function Admin() {
@@ -436,7 +442,7 @@ export default function Admin() {
   }
 
   async function toggleAbierto() {
-    await supabase.from('configuracion').update({ abierto: !config?.abierto }).eq('id', 1)
+   await supabase.from('configuracion').update({ esta_abierto: !config?.esta_abierto }).eq('id', 1)
     cargarDatos()
   }
 
@@ -786,7 +792,7 @@ export default function Admin() {
                       {/* Agrupamos los datos económicos en un footer limpio */}
                       <div className="admin-pedido-footer-precios">
                         <div className="admin-pedido-payment">
-                          Pago: <strong>{p.metodo_pago}</strong>
+                          Pago: <strong>{etiquetaMetodoPago(p.metodo_pago)}</strong>
                           {p.vuelto ? ` (Vuelto de $${p.vuelto.toLocaleString('es-AR')})` : ''}
                         </div>
                         <div className="admin-pedido-total">
@@ -794,13 +800,13 @@ export default function Admin() {
                         </div>
                       </div>
 
-                      {/* Agrupamos las acciones en un contenedor exclusivo */}
+                    {/* Agrupamos las acciones en un contenedor exclusivo */}
                       <div className="admin-pedido-acciones-box">
                         <div className="admin-pedido-estados">
                           {['pendiente','preparando','en camino','entregado'].map(e => (
                             <button 
                               key={e} 
-                              className={`admin-btn-estado ${p.estado===e?'active':''}`} 
+                              className={`admin-btn-estado estado-${e.replace(' ','-')} ${p.estado===e?'active':''}`}
                               onClick={() => cambiarEstado(p.id, e)}
                             >
                               {e.toUpperCase()}
@@ -961,22 +967,22 @@ export default function Admin() {
                     <div style={{fontWeight:600}}>El bar está actualmente:</div>
                     <div style={{
                       fontSize:16, 
-                      color: config?.abierto ? '#16a34a' : '#dc2626', 
+                      color: config?.esta_abierto? '#16a34a' : '#dc2626', 
                       fontWeight:700, 
                       marginTop:4
                     }}>
-                      {config?.abierto ? '🟢 Abierto' : '🔴 Cerrado'}
+                      {config?.esta_abierto?  '🟢 Abierto' : '🔴 Cerrado'}
                     </div>
                   </div>
                   <button
                     onClick={toggleAbierto}
                     className="admin-btn-primary" 
                     style={{
-                      background: config?.abierto ? '#ef4444' : '#16a34a',
+                      background: config?.esta_abierto ? '#ef4444' : '#16a34a',
                       boxShadow: 'none'
                     }}
                   >
-                    {config?.abierto ? 'Cerrar bar' : 'Abrir bar'}
+                    {config?.esta_abierto ? 'Cerrar bar' : 'Abrir bar'}
                   </button>
                 </div>
               </div>
@@ -1057,7 +1063,7 @@ export default function Admin() {
             </div>
 
             <div className="ticket-section" style={{ borderTop: '1px dashed #000', marginTop: 10, paddingTop: 6 }}>
-              <div className="ticket-meta-row"><strong>Pago:</strong> {pedidoParaImprimir.metodo_pago}</div>
+              <div className="ticket-meta-row"><strong>Pago:</strong> {etiquetaMetodoPago(pedidoParaImprimir.metodo_pago)}</div>
               {pedidoParaImprimir.vuelto && (
                 <div className="ticket-meta-row"><strong>Vuelto:</strong> ${pedidoParaImprimir.vuelto.toLocaleString('es-AR')}</div>
               )}

@@ -11,22 +11,21 @@
   
   --color-primary: #6366f1;
   --color-primary-hover: #4f46e5;
-  
-  --status-pendiente-bg: #fffbeb;
-  --status-pendiente-text: #b45309;
-  --status-pendiente-border: #fde68a;
-  
-  --status-preparando-bg: #eff6ff;
-  --status-preparando-text: #1d4ed8;
-  --status-preparando-border: #bfdbfe;
-  
-  --status-camino-bg: #faf5ff;
-  --status-camino-text: #6d28d9;
-  --status-camino-border: #e9d5ff;
-  
-  --status-entregado-bg: #f0fdf4;
-  --status-entregado-text: #15803d;
-  --status-entregado-border: #bbf7d0;
+  --status-pendiente-bg: #f59e0b;
+  --status-pendiente-text: #ffffff;
+  --status-pendiente-border: #d97706;
+
+  --status-preparando-bg: #3b82f6;
+  --status-preparando-text: #ffffff;
+  --status-preparando-border: #2563eb;
+
+  --status-camino-bg: #8b5cf6;
+  --status-camino-text: #ffffff;
+  --status-camino-border: #7c3aed;
+
+  --status-entregado-bg: #22c55e;
+  --status-entregado-text: #ffffff;
+  --status-entregado-border: #16a34a;
 
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
   --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.08);
@@ -729,14 +728,12 @@ body.sortable-dragging .admin-cat-row.dragging {
   transition: all 0.2s;
   white-space: nowrap;
 }
-
 .admin-btn-estado.active {
-  background: var(--admin-bg-header);
   color: #ffffff;
-  border-color: var(--admin-bg-header);
+  border-color: transparent;
   box-shadow: var(--shadow-sm);
+  background: var(--admin-bg-header);
 }
-
 /* ===== STATS ===== */
 .admin-stats-grid {
   display: grid;
@@ -1392,3 +1389,7 @@ body.sortable-dragging .admin-cat-row.dragging {
     padding: 10px 4px !important;
   }
 }
+.admin-btn-estado.active.estado-pendiente { background: #f59e0b; border-color: #f59e0b; color: #ffffff; }
+.admin-btn-estado.active.estado-preparando { background: #3b82f6; border-color: #3b82f6; color: #ffffff; }
+.admin-btn-estado.active.estado-en-camino { background: #8b5cf6; border-color: #8b5cf6; color: #ffffff; }
+.admin-btn-estado.active.estado-entregado { background: #22c55e; border-color: #22c55e; color: #ffffff; }

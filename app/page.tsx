@@ -9,6 +9,7 @@ interface CartItem extends Producto { qty: number }
 
 export default function Home() {
   const [categorias, setCategorias] = useState<Categoria[]>([])
+  const [config, setConfig] = useState<any>(null)
   const [productos, setProductos] = useState<Producto[]>([])
   const [currentCat, setCurrentCat] = useState('Todo')
   const [cart, setCart] = useState<Record<number, CartItem>>({})
@@ -22,6 +23,7 @@ export default function Home() {
   const [vuelto, setVuelto] = useState('')
   const [pedidoNum, setPedidoNum] = useState('')
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null) // ✅ NUEVO: para mostrar si algo falló al cargar
   const [enviando, setEnviando] = useState(false) // ✅ CAMBIO 1: nuevo estado para bloquear doble click
   const [recordar, setRecordar] = useState(false) // ✅ NUEVO: checkbox "Recordar mis datos"
 
@@ -41,11 +43,41 @@ export default function Home() {
 
   useEffect(() => {
     const cargarDatos = async () => {
-      const { data: cats } = await supabase.from('categorias').select('*').eq('activo', true).order('orden', { ascending: true })
-      const { data: prods } = await supabase.from('productos').select('*').eq('activo', true).order('orden', { ascending: true })
-      setCategorias(cats || [])
-      setProductos(prods || [])
-      setLoading(false)
+      // ✅ CORREGIDO: try/catch/finally para que loading siempre se apague
+      // y podamos ver el error real en consola en vez de spinner infinito
+      try {
+        setLoadError(null)
+
+        const { data: cats, error: e1 } = await supabase
+          .from('categorias')
+          .select('*')
+          .eq('activo', true)
+          .order('orden', { ascending: true })
+
+        const { data: prods, error: e2 } = await supabase
+          .from('productos')
+          .select('*')
+          .eq('activo', true)
+          .order('orden', { ascending: true })
+
+        const { data: cfg, error: e3 } = await supabase
+          .from('configuracion')
+          .select('*')
+          .single()
+
+        if (e1) console.error('Error cargando categorías:', e1)
+        if (e2) console.error('Error cargando productos:', e2)
+        if (e3) console.error('Error cargando configuración:', e3)
+
+        setCategorias(cats || [])
+        setProductos(prods || [])
+        setConfig(cfg)
+      } catch (err) {
+        console.error('Error cargando datos:', err)
+        setLoadError('No se pudo cargar el menú. Revisá tu conexión e intentá de nuevo.')
+      } finally {
+        setLoading(false) // ✅ esto SIEMPRE se ejecuta, haya error o no
+      }
     }
 
     cargarDatos()
@@ -60,6 +92,11 @@ export default function Home() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'categorias' },
+        () => cargarDatos()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'configuracion' },
         () => cargarDatos()
       )
       .subscribe()
@@ -144,53 +181,79 @@ export default function Home() {
           items: cartItems
         })
       })
+      if (!res.ok) {
+        // ✅ NUEVO: si el server responde error, avisamos en vez de quedar colgado
+        const errData = await res.json().catch(() => ({}))
+        alert(errData.error || 'No se pudo confirmar el pedido. Intentá de nuevo.')
+        return
+      }
       const data = await res.json()
       setPedidoNum(data.pedido.numero)
       setCart({})
       setStep('ok')
+    } catch (err) {
+      console.error('Error confirmando pedido:', err)
+      alert('Error de conexión al confirmar el pedido. Intentá de nuevo.')
     } finally {
       setEnviando(false)       // reactiva si algo falla
     }
   }
-const nuevoPedido = () => {
-  const guardado = localStorage.getItem('datosCliente')
-  if (guardado) {
-    const datos = JSON.parse(guardado)
-    setNombre(datos.nombre || '')
-    setTel(datos.tel || '')
-    setDir(datos.dir || '')
-    setRef(datos.ref || '')
-    setRecordar(true)
-  } else {
-    setNombre(''); setTel(''); setDir(''); setRef('')
-    setRecordar(false)
+
+  const nuevoPedido = () => {
+    const guardado = localStorage.getItem('datosCliente')
+    if (guardado) {
+      const datos = JSON.parse(guardado)
+      setNombre(datos.nombre || '')
+      setTel(datos.tel || '')
+      setDir(datos.dir || '')
+      setRef(datos.ref || '')
+      setRecordar(true)
+    } else {
+      setNombre(''); setTel(''); setDir(''); setRef('')
+      setRecordar(false)
+    }
+    setNota(''); setVuelto('')
+    setStep('menu')
   }
-  setNota(''); setVuelto('')
-  setStep('menu')
-}
+
   if (loading) return <div className="loading">Cargando menú...</div>
+
+  // ✅ NUEVO: si falló la carga, mostramos mensaje con botón de reintentar
+  // en vez de spinner infinito o pantalla en blanco
+  if (loadError) {
+    return (
+      <div className="loading" style={{ flexDirection: 'column', gap: 12 }}>
+        <div>{loadError}</div>
+        <button className="confirm-btn" onClick={() => window.location.reload()}>
+          Reintentar
+        </button>
+      </div>
+    )
+  }
 
   return (
     <div className="phone-frame">
 
+    
       {/* STEP MENU */}
       {step === 'menu' && (
         <>
           <div className="header">
             <div className="header-top">
               <div>
-                <div className="bar-name">Bar El Rincón</div>
+                <div className="bar-name">{config?.nombre_bar || 'Bar'}</div>
                 <div className="bar-sub">Delivery · Pedidos online</div>
               </div>
-              <span className="open-badge">Abierto</span>
+              <span className={config?.esta_abierto ? 'open-badge' : 'closed-badge'}>
+                {config?.esta_abierto ? 'Abierto' : 'Cerrado'}
+              </span>
             </div>
             <div className="delivery-info">
-              <div className="dinfo">Entrega: <span>30–45 min</span></div>
-              <div className="dinfo">Envío: <span>$500</span></div>
-              <div className="dinfo">Min: <span>$1.500</span></div>
+              <div className="dinfo">Entrega: <span>{config?.horario_apertura || ''} - {config?.horario_cierre || ''}</span></div>
+              <div className="dinfo">Envío: <span>${config?.costo_envio?.toLocaleString('es-AR') || '0'}</span></div>
+              <div className="dinfo">Min: <span>${config?.pedido_minimo?.toLocaleString('es-AR') || '0'}</span></div>
             </div>
           </div>
-
           <div className="cats-scroll">
             {cats.map(c => (
               <button key={c} className={`cat-pill${c === currentCat ? ' active' : ''}`} onClick={() => setCurrentCat(c)}>{c}</button>
@@ -281,7 +344,7 @@ const nuevoPedido = () => {
             <input className="form-input" value={ref} onChange={e => setRef(e.target.value)} placeholder="Portón negro, timbre B"/>
             <div className="form-label" style={{marginBottom:8}}>Método de pago</div>
             <div className="radio-group">
-              {['efectivo','transferencia','tarjeta'].map(p => (
+              {['efectivo','transferencia'].map(p => (
                 <div key={p} className={`radio-opt${pagoSel===p?' sel':''}`} onClick={() => setPagoSel(p)}>{p.charAt(0).toUpperCase()+p.slice(1)}</div>
               ))}
             </div>

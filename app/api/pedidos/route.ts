@@ -18,6 +18,10 @@ export async function POST(request: Request) {
     items
   } = body
 
+  if (metodo_pago !== 'efectivo' && metodo_pago !== 'transferencia') {
+    return NextResponse.json({ error: 'Método de pago inválido' }, { status: 400 })
+  }
+
   // ✅ FIX: número secuencial en vez de aleatorio
   const { count } = await supabase
     .from('pedidos')
