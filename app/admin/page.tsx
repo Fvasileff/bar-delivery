@@ -35,52 +35,80 @@ function etiquetaMetodoPago(metodo: string | null | undefined) {
 type PeriodoVentas = 'hoy' | 'semana' | 'mes' | 'ano' | 'personalizado'
 
 const MESES = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']
+const TZ_TUCUMAN = 'America/Argentina/Tucuman'
+const OFFSET_TUCUMAN = '-03:00'
 
-function inicioDia(d: Date) {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate())
+function partesTucuman(fecha: Date | string) {
+  const d = typeof fecha === 'string' ? new Date(fecha) : fecha
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: TZ_TUCUMAN, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(d)
+  const get = (tipo: string) => parts.find(p => p.type === tipo)?.value ?? ''
+  return { year: get('year'), month: get('month'), day: get('day') }
 }
 
-function sumarDias(d: Date, dias: number) {
-  const x = inicioDia(d)
-  x.setDate(x.getDate() + dias)
-  return x
+function ymdTucuman(fecha: Date | string) {
+  const { year, month, day } = partesTucuman(fecha)
+  return `${year}-${month}-${day}`
 }
 
-function fechaInput(d: Date) {
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return `${d.getFullYear()}-${mm}-${dd}`
+function hoyTucuman() {
+  return ymdTucuman(new Date())
 }
 
-function parseFechaInput(valor: string): Date | null {
+function parseYMD(valor: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor)
   if (!m) return null
-  const fecha = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
-  return Number.isNaN(fecha.getTime()) ? null : fecha
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  return Number.isNaN(ms) ? null : ms
+}
+
+function formatearYMD(ms: number) {
+  const d = new Date(ms)
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+}
+
+function sumarDiasYMD(valor: string, dias: number) {
+  const ms = parseYMD(valor)
+  return ms === null ? valor : formatearYMD(ms + dias * 86400000)
+}
+
+function formatearFechaYMD(valor: string) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor)
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : valor
 }
 
 function obtenerRango(periodo: PeriodoVentas, desdeStr: string, hastaStr: string) {
-  const hoy = inicioDia(new Date())
+  const hoy = hoyTucuman()
   if (periodo === 'hoy') return { desde: hoy, hasta: hoy }
   if (periodo === 'semana') {
-    const desplazamiento = (hoy.getDay() + 6) % 7
-    const desde = sumarDias(hoy, -desplazamiento)
-    return { desde, hasta: sumarDias(desde, 6) }
+    const dia = new Date(parseYMD(hoy)!).getUTCDay()
+    const desplazamiento = (dia + 6) % 7
+    const desde = sumarDiasYMD(hoy, -desplazamiento)
+    return { desde, hasta: sumarDiasYMD(desde, 6) }
   }
   if (periodo === 'mes') {
-    const desde = new Date(hoy.getFullYear(), hoy.getMonth(), 1)
-    const hasta = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0)
-    return { desde, hasta }
-  }
-  if (periodo === 'ano') {
+    const y = hoy.slice(0, 4), m = hoy.slice(5, 7)
     return {
-      desde: new Date(hoy.getFullYear(), 0, 1),
-      hasta: new Date(hoy.getFullYear(), 11, 31),
+      desde: `${y}-${m}-01`,
+      hasta: formatearYMD(Date.UTC(Number(y), Number(m), 0)),
     }
   }
-  const desde = parseFechaInput(desdeStr) ?? hoy
-  const hasta = parseFechaInput(hastaStr) ?? desde
+  if (periodo === 'ano') {
+    const y = hoy.slice(0, 4)
+    return { desde: `${y}-01-01`, hasta: `${y}-12-31` }
+  }
+  const desde = /^\d{4}-\d{2}-\d{2}$/.test(desdeStr) ? desdeStr : hoy
+  const hasta = /^\d{4}-\d{2}-\d{2}$/.test(hastaStr) ? hastaStr : desde
   return hasta >= desde ? { desde, hasta } : { desde: hasta, hasta: desde }
+}
+
+function limiteInicioTucuman(ymd: string) {
+  return `${ymd}T00:00:00${OFFSET_TUCUMAN}`
+}
+
+function limiteFinExclusivoTucuman(ymd: string) {
+  return `${sumarDiasYMD(ymd, 1)}T00:00:00${OFFSET_TUCUMAN}`
 }
 
 export default function Admin() {
@@ -101,8 +129,13 @@ export default function Admin() {
   const [subiendoImagen, setSubiendoImagen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [periodo, setPeriodo] = useState<PeriodoVentas>('hoy')
-  const [desdePersonalizado, setDesdePersonalizado] = useState(() => fechaInput(new Date()))
-  const [hastaPersonalizado, setHastaPersonalizado] = useState(() => fechaInput(new Date()))
+  const [desdePersonalizado, setDesdePersonalizado] = useState(() => hoyTucuman())
+  const [hastaPersonalizado, setHastaPersonalizado] = useState(() => hoyTucuman())
+  const [pedidosVentas, setPedidosVentas] = useState<any[]>([])
+  const [cargandoVentas, setCargandoVentas] = useState(false)
+  const [errorVentas, setErrorVentas] = useState<string | null>(null)
+  const [ventasPaginadas, setVentasPaginadas] = useState(false)
+  const [ventasRevision, setVentasRevision] = useState(0)
   const [ahora, setAhora] = useState(Date.now())
 
   const [busqueda, setBusqueda] = useState('')
@@ -189,6 +222,7 @@ export default function Admin() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'pedidos' },
         (payload) => {
+          setVentasRevision(v => v + 1)
           if (payload.eventType === 'INSERT') {
             notificarPedido()
             cargarDatos().then((nuevosPeds) => {
@@ -264,15 +298,6 @@ export default function Admin() {
     return peds || []
   }
 
-  function ventasDelRango(desde: Date, hasta: Date) {
-    const fin = sumarDias(hasta, 1)
-    return pedidos.filter(p => {
-      if (p.estado !== 'entregado') return false
-      const f = new Date(p.created_at)
-      return f >= inicioDia(desde) && f < fin
-    })
-  }
-
   function resumirVentas(peds: any[]) {
     let total = 0, efectivo = 0, transferencia = 0, sinEspecificar = 0, envio = 0
     peds.forEach(p => {
@@ -296,32 +321,91 @@ export default function Admin() {
     return Object.values(mapa).sort((a, b) => b.cantidad - a.cantidad)
   }
 
-  function puntosVentas(peds: any[], desde: Date, hasta: Date) {
-    const dias = Math.round((inicioDia(hasta).getTime() - inicioDia(desde).getTime()) / 86400000) + 1
+  function puntosVentas(peds: any[], desde: string, hasta: string) {
+    const desdeMs = parseYMD(desde)
+    const hastaMs = parseYMD(hasta)
+    if (desdeMs === null || hastaMs === null) return { puntos: [], porMes: false }
+    const dias = Math.round((hastaMs - desdeMs) / 86400000) + 1
     const porMes = dias > 62
     const acumulado = new Map<string, number>()
     peds.forEach(p => {
-      const f = new Date(p.created_at)
-      const key = porMes ? `${f.getFullYear()}-${f.getMonth()}` : fechaInput(f)
+      const ymd = ymdTucuman(p.created_at)
+      const key = porMes ? ymd.slice(0, 7) : ymd
       acumulado.set(key, (acumulado.get(key) || 0) + (p.total || 0))
     })
+
     const puntos: { label: string; valor: number }[] = []
     if (porMes) {
-      let cursor = new Date(desde.getFullYear(), desde.getMonth(), 1)
-      while (cursor <= hasta) {
-        const key = `${cursor.getFullYear()}-${cursor.getMonth()}`
-        puntos.push({ label: MESES[cursor.getMonth()], valor: acumulado.get(key) || 0 })
-        cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1)
+      const finY = Number(hasta.slice(0, 4))
+      const finM = Number(hasta.slice(5, 7))
+      let y = Number(desde.slice(0, 4))
+      let m = Number(desde.slice(5, 7))
+      while (y < finY || (y === finY && m <= finM)) {
+        const key = `${y}-${String(m).padStart(2, '0')}`
+        puntos.push({ label: MESES[m - 1], valor: acumulado.get(key) || 0 })
+        m += 1
+        if (m > 12) { m = 1; y += 1 }
       }
     } else {
-      for (let cursor = inicioDia(desde); cursor <= inicioDia(hasta); cursor = sumarDias(cursor, 1)) {
-        const key = fechaInput(cursor)
-        const label = `${String(cursor.getDate()).padStart(2, '0')}/${String(cursor.getMonth() + 1).padStart(2, '0')}`
-        puntos.push({ label, valor: acumulado.get(key) || 0 })
+      for (let cursor = desde; cursor <= hasta; cursor = sumarDiasYMD(cursor, 1)) {
+        const label = `${cursor.slice(8, 10)}/${cursor.slice(5, 7)}`
+        puntos.push({ label, valor: acumulado.get(cursor) || 0 })
       }
     }
     return { puntos, porMes }
   }
+
+  useEffect(() => {
+    if (tab !== 'ventas') return
+    let activo = true
+    const rango = obtenerRango(periodo, desdePersonalizado, hastaPersonalizado)
+
+    async function cargarVentas() {
+      setCargandoVentas(true)
+      setErrorVentas(null)
+      try {
+        const pageSize = 1000
+        const maxPaginas = 100
+        let desdeFila = 0
+        let paginas = 0
+        let acumulado: any[] = []
+        let huboPaginaCompleta = false
+
+        while (true) {
+          const { data, error } = await supabase
+            .from('pedidos')
+            .select('id,total,envio,metodo_pago,created_at,pedido_items(nombre,cantidad,precio)')
+            .eq('estado', 'entregado')
+            .gte('created_at', limiteInicioTucuman(rango.desde))
+            .lt('created_at', limiteFinExclusivoTucuman(rango.hasta))
+            .order('created_at', { ascending: true })
+            .range(desdeFila, desdeFila + pageSize - 1)
+
+          if (error) throw error
+          const lote = data || []
+          acumulado = acumulado.concat(lote)
+          paginas += 1
+          if (lote.length === pageSize) huboPaginaCompleta = true
+          if (lote.length < pageSize || paginas >= maxPaginas) break
+          desdeFila += pageSize
+        }
+
+        if (!activo) return
+        setPedidosVentas(acumulado)
+        setVentasPaginadas(huboPaginaCompleta)
+      } catch (e: any) {
+        if (!activo) return
+        setPedidosVentas([])
+        setErrorVentas('No se pudieron cargar las ventas del período. Intentá de nuevo.')
+        console.error('Error cargando ventas:', e)
+      } finally {
+        if (activo) setCargandoVentas(false)
+      }
+    }
+
+    cargarVentas()
+    return () => { activo = false }
+  }, [tab, periodo, desdePersonalizado, hastaPersonalizado, ventasRevision])
 
   function abrirNuevo() {
     setEditando(null)
@@ -556,10 +640,9 @@ export default function Admin() {
   })
 
   const rangoVentas = obtenerRango(periodo, desdePersonalizado, hastaPersonalizado)
-  const pedsVentas = ventasDelRango(rangoVentas.desde, rangoVentas.hasta)
-  const resumenVentas = resumirVentas(pedsVentas)
-  const top = topProductos(pedsVentas)
-  const { puntos: barras, porMes: barrasPorMes } = puntosVentas(pedsVentas, rangoVentas.desde, rangoVentas.hasta)
+  const resumenVentas = resumirVentas(pedidosVentas)
+  const top = topProductos(pedidosVentas)
+  const { puntos: barras, porMes: barrasPorMes } = puntosVentas(pedidosVentas, rangoVentas.desde, rangoVentas.hasta)
   const maxBar = barras.length > 0 ? Math.max(...barras.map(b => b.valor), 1) : 1
   const etiquetaPeriodo = periodo === 'hoy'
     ? 'Hoy'
@@ -569,7 +652,7 @@ export default function Admin() {
     ? 'Este mes'
     : periodo === 'ano'
     ? 'Este año'
-    : `${rangoVentas.desde.toLocaleDateString('es-AR')} al ${rangoVentas.hasta.toLocaleDateString('es-AR')}`
+    : `${formatearFechaYMD(rangoVentas.desde)} al ${formatearFechaYMD(rangoVentas.hasta)}`
 
   return (
     <div className="admin-wrap">
@@ -985,6 +1068,17 @@ export default function Admin() {
               <div style={{marginTop:12, fontSize:13, color:'var(--admin-text-muted)'}}>
                 Período: {etiquetaPeriodo} · {resumenVentas.pedidos} pedido{resumenVentas.pedidos === 1 ? '' : 's'} entregado{resumenVentas.pedidos === 1 ? '' : 's'}
               </div>
+              {cargandoVentas && (
+                <div style={{marginTop:8, fontSize:13, color:'var(--admin-text-muted)'}}>Cargando ventas...</div>
+              )}
+              {errorVentas && (
+                <div style={{marginTop:8, fontSize:13, color:'#dc2626'}}>{errorVentas}</div>
+              )}
+              {ventasPaginadas && !cargandoVentas && (
+                <div style={{marginTop:8, fontSize:12, color:'var(--admin-text-muted)'}}>
+                  Período con más de 1000 pedidos: los datos se cargaron paginados.
+                </div>
+              )}
             </div>
 
             <div className="admin-stats-grid">
