@@ -47,6 +47,10 @@ export function tabInicial(rol: Rol | null): AdminTab {
   return puedeGestionarMenu(rol) ? 'productos' : 'pedidos'
 }
 
+export function requiereGestionVentas(rol: Rol | null): boolean {
+  return rol === 'admin' || rol === 'encargado'
+}
+
 export function etiquetaRol(rol: Rol): string {
   if (rol === 'admin') return 'Administrador'
   if (rol === 'encargado') return 'Encargado'
