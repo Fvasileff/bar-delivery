@@ -15,8 +15,6 @@
 --   o correrla en horario de baja actividad.
 -- ============================================================================
 
-begin;
-
 -- ----------------------------------------------------------------------------
 -- 1. pedidos.metodo_pago
 -- ----------------------------------------------------------------------------
@@ -221,5 +219,3 @@ create policy "comprobantes_select_authenticated"
   on storage.objects for select
   to authenticated
   using (bucket_id = 'comprobantes');
-
-commit;

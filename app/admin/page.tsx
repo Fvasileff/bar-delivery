@@ -182,6 +182,7 @@ export default function Admin() {
     nombre_bar: '', costo_envio: '', pedido_minimo: '',
     horario_apertura: '', horario_cierre: ''
   })
+  const [formPago, setFormPago] = useState({ titular: '', cbu: '', alias: '' })
 
   const [audioActivado, setAudioActivado] = useState(false)
   const [permisoNoti, setPermisoNoti] = useState<NotificationPermission>('default')
@@ -307,11 +308,12 @@ export default function Admin() {
   // Ahora sí, cargarDatos queda afuera del useEffect y limpia de errores
  
   async function cargarDatos() {
-    const [{ data: cats }, { data: prods }, { data: peds }, { data: conf }] = await Promise.all([
+    const [{ data: cats }, { data: prods }, { data: peds }, { data: conf }, { data: pago }] = await Promise.all([
       supabase.from('categorias').select('*').order('orden', { ascending: true }),
       supabase.from('productos').select('*').order('categoria_id').order('orden'),
       supabase.from('pedidos').select('*, pedido_items(*)').order('created_at', { ascending: false }),
-      supabase.from('configuracion').select('*').single()
+      supabase.from('configuracion').select('*').single(),
+      supabase.from('config_pago').select('titular,cbu,alias').eq('id', 1).single()
     ])
     setCategorias(cats || [])
     setProductos(prods || [])
@@ -324,6 +326,13 @@ export default function Admin() {
         pedido_minimo: conf.pedido_minimo.toString(),
         horario_apertura: conf.horario_apertura,
         horario_cierre: conf.horario_cierre,
+      })
+    }
+    if (pago) {
+      setFormPago({
+        titular: pago.titular || '',
+        cbu: pago.cbu || '',
+        alias: pago.alias || '',
       })
     }
     setLoading(false)
@@ -884,6 +893,28 @@ export default function Admin() {
     }).eq('id', 1)
     cargarDatos()
     alert('✅ Configuración guardada')
+  }
+
+  async function guardarDatosBancarios() {
+    const titular = formPago.titular.trim()
+    const cbu = formPago.cbu.trim()
+    const alias = formPago.alias.trim()
+
+    if (!titular) { alert('Ingresá el titular de la cuenta'); return }
+    if (!/^\d{22}$/.test(cbu)) { alert('El CBU debe tener exactamente 22 dígitos'); return }
+    if (alias.length < 6 || alias.length > 20) { alert('El alias debe tener entre 6 y 20 caracteres'); return }
+    if (!/^[A-Za-z0-9._-]+$/.test(alias)) {
+      alert('El alias solo puede tener letras, números, puntos, guiones y guiones bajos'); return
+    }
+    if (!confirm('¿Guardar los datos bancarios? Se mostrarán a los clientes que paguen por transferencia.')) return
+
+    const { error } = await supabase
+      .from('config_pago')
+      .upsert({ id: 1, titular, cbu, alias, updated_at: new Date().toISOString() })
+
+    if (error) { alert(`Error: ${error.message}`); return }
+    setFormPago({ titular, cbu, alias })
+    alert('✅ Datos bancarios guardados')
   }
 
   async function toggleAbierto() {
@@ -1772,6 +1803,34 @@ export default function Admin() {
                     {autoImprimir ? '🟢 HABILITADO' : '🔴 DESHABILITADO'}
                   </button>
                 </div>
+              </div>
+
+              <div className="admin-card" style={{ marginTop: 20 }}>
+                <h2 className="admin-card-title">🏦 Datos bancarios (transferencias)</h2>
+
+                <div className="admin-label">Titular de la cuenta</div>
+                <input className="admin-input" value={formPago.titular}
+                  onChange={e => setFormPago({...formPago, titular: e.target.value})}
+                  placeholder="Nombre y apellido / razón social"/>
+
+                <div className="admin-label">CBU (22 dígitos)</div>
+                <input className="admin-input" inputMode="numeric" maxLength={22}
+                  value={formPago.cbu}
+                  onChange={e => setFormPago({...formPago, cbu: e.target.value.replace(/\D/g, '').slice(0, 22)})}
+                  placeholder="0000000000000000000000"/>
+
+                <div className="admin-label">Alias (6 a 20 caracteres)</div>
+                <input className="admin-input" maxLength={20} value={formPago.alias}
+                  onChange={e => setFormPago({...formPago, alias: e.target.value})}
+                  placeholder="bar.rincon.tuc"/>
+
+                <div style={{ fontSize: 12, color: 'var(--admin-text-muted)', marginTop: 6 }}>
+                  Se muestran en el checkout para pagos por transferencia, con botones para copiar.
+                </div>
+
+                <button className="admin-btn-primary" style={{ marginTop: 8 }} onClick={guardarDatosBancarios}>
+                  Guardar datos bancarios
+                </button>
               </div>
             </div>
 

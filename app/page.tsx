@@ -26,6 +26,9 @@ export default function Home() {
   const [loadError, setLoadError] = useState<string | null>(null) // ✅ NUEVO: para mostrar si algo falló al cargar
   const [enviando, setEnviando] = useState(false) // ✅ CAMBIO 1: nuevo estado para bloquear doble click
   const [recordar, setRecordar] = useState(false) // ✅ NUEVO: checkbox "Recordar mis datos"
+  const [configPago, setConfigPago] = useState<{ titular: string; cbu: string; alias: string } | null>(null)
+  const [comprobante, setComprobante] = useState<File | null>(null)
+  const [copiado, setCopiado] = useState<string | null>(null)
 
   // ✅ MODIFICACIÓN: localStorage en su propio useEffect separado
   // antes estaba mezclado con el de Supabase y fallaba inconsistentemente
@@ -65,13 +68,21 @@ export default function Home() {
           .select('*')
           .single()
 
+        const { data: cfgPago, error: e4 } = await supabase
+          .from('config_pago')
+          .select('titular,cbu,alias')
+          .eq('id', 1)
+          .single()
+
         if (e1) console.error('Error cargando categorías:', e1)
         if (e2) console.error('Error cargando productos:', e2)
         if (e3) console.error('Error cargando configuración:', e3)
+        if (e4) console.error('Error cargando datos de pago:', e4)
 
         setCategorias(cats || [])
         setProductos(prods || [])
         setConfig(cfg)
+        setConfigPago(cfgPago || null)
       } catch (err) {
         console.error('Error cargando datos:', err)
         setLoadError('No se pudo cargar el menú. Revisá tu conexión e intentá de nuevo.')
@@ -155,12 +166,45 @@ export default function Home() {
   const cartItems = Object.values(cart)
   const cartCount = cartItems.reduce((a, i) => a + i.qty, 0)
   const cartSubtotal = cartItems.reduce((a, i) => a + i.precio * i.qty, 0)
-  const envio = 500
+  const envio = Number(config?.costo_envio) || 0
   const cartTotal = cartSubtotal + envio
+
+  const copiar = async (texto: string, campo: string) => {
+    try {
+      await navigator.clipboard.writeText(texto)
+      setCopiado(campo)
+      setTimeout(() => setCopiado(null), 2000)
+    } catch {
+      alert(`No se pudo copiar automáticamente. Copiá manualmente: ${texto}`)
+    }
+  }
+
+  const handleComprobanteChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] || null
+    if (!file) { setComprobante(null); return }
+    if (file.size > 5 * 1024 * 1024) {
+      alert('El comprobante no puede superar los 5 MB')
+      e.target.value = ''
+      setComprobante(null)
+      return
+    }
+    const permitido = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf']
+    if (!permitido.includes(file.type)) {
+      alert('El comprobante debe ser una imagen o un PDF')
+      e.target.value = ''
+      setComprobante(null)
+      return
+    }
+    setComprobante(file)
+  }
 
   // ✅ CAMBIO 2: función confirmar protegida contra doble click
   const confirmar = async () => {
     if (!nombre || !tel || !dir) { alert('Completá nombre, teléfono y dirección'); return }
+    if (pagoSel === 'transferencia' && !comprobante) {
+      alert('Adjuntá el comprobante de la transferencia para confirmar el pedido')
+      return
+    }
     if (enviando) return       // corta si ya se está enviando
     setEnviando(true)          // bloquea el botón
     try {
@@ -170,6 +214,21 @@ export default function Home() {
       } else {
         localStorage.removeItem('datosCliente')
       }
+
+      let comprobantePath: string | null = null
+      if (pagoSel === 'transferencia' && comprobante) {
+        const ext = (comprobante.name.split('.').pop() || 'jpg').toLowerCase()
+        const path = `pedidos/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`
+        const { error: uploadError } = await supabase.storage
+          .from('comprobantes')
+          .upload(path, comprobante, { contentType: comprobante.type, upsert: false })
+        if (uploadError) {
+          alert('No se pudo subir el comprobante. Intentá de nuevo.')
+          return
+        }
+        comprobantePath = path
+      }
+
       const res = await fetch('/api/pedidos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -177,8 +236,8 @@ export default function Home() {
           cliente_nombre: nombre, cliente_tel: tel, direccion: dir,
           referencia: ref, nota, metodo_pago: pagoSel,
           vuelto: vuelto ? parseInt(vuelto) : null,
-          subtotal: cartSubtotal, envio, total: cartTotal,
-          items: cartItems
+          comprobante_path: comprobantePath,
+          items: cartItems.map(i => ({ id: i.id, qty: i.qty }))
         })
       })
       if (!res.ok) {
@@ -190,6 +249,7 @@ export default function Home() {
       const data = await res.json()
       setPedidoNum(data.pedido.numero)
       setCart({})
+      setComprobante(null)
       setStep('ok')
     } catch (err) {
       console.error('Error confirmando pedido:', err)
@@ -213,6 +273,7 @@ export default function Home() {
       setRecordar(false)
     }
     setNota(''); setVuelto('')
+    setComprobante(null)
     setStep('menu')
   }
 
@@ -353,6 +414,66 @@ export default function Home() {
                 <div className="form-label">Con cuánto va a pagar (vuelto)</div>
                 <input className="form-input" value={vuelto} onChange={e => setVuelto(e.target.value)} type="number" placeholder="Ej: 5000"/>
               </>
+            )}
+            {pagoSel === 'transferencia' && (
+              <div style={{background:'#f8fafc', border:'1px solid #e2e8f0', borderRadius:12, padding:14, marginBottom:16}}>
+                <div style={{fontSize:13, color:'#555', marginBottom:4}}>Importe a transferir</div>
+                <div style={{fontSize:22, fontWeight:700, color:'#1a1a2e', marginBottom:12}}>
+                  ${cartTotal.toLocaleString('es-AR')}
+                </div>
+
+                {configPago && (configPago.titular || configPago.cbu || configPago.alias) ? (
+                  <div style={{display:'grid', gap:10}}>
+                    {configPago.titular && (
+                      <div>
+                        <div className="form-label" style={{marginBottom:2}}>Titular</div>
+                        <div style={{display:'flex', alignItems:'center', gap:8}}>
+                          <span style={{flex:1, fontSize:14, color:'#1a1a2e'}}>{configPago.titular}</span>
+                          <button type="button" className="qbtn" style={{fontSize:12, padding:'4px 10px'}}
+                            onClick={() => copiar(configPago.titular, 'titular')}>
+                            {copiado === 'titular' ? 'Copiado' : 'Copiar'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {configPago.cbu && (
+                      <div>
+                        <div className="form-label" style={{marginBottom:2}}>CBU</div>
+                        <div style={{display:'flex', alignItems:'center', gap:8}}>
+                          <span style={{flex:1, fontSize:14, color:'#1a1a2e', letterSpacing:1}}>{configPago.cbu}</span>
+                          <button type="button" className="qbtn" style={{fontSize:12, padding:'4px 10px'}}
+                            onClick={() => copiar(configPago.cbu, 'cbu')}>
+                            {copiado === 'cbu' ? 'Copiado' : 'Copiar'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {configPago.alias && (
+                      <div>
+                        <div className="form-label" style={{marginBottom:2}}>Alias</div>
+                        <div style={{display:'flex', alignItems:'center', gap:8}}>
+                          <span style={{flex:1, fontSize:14, color:'#1a1a2e'}}>{configPago.alias}</span>
+                          <button type="button" className="qbtn" style={{fontSize:12, padding:'4px 10px'}}
+                            onClick={() => copiar(configPago.alias, 'alias')}>
+                            {copiado === 'alias' ? 'Copiado' : 'Copiar'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{fontSize:13, color:'#888'}}>
+                    El local todavía no cargó los datos bancarios. Contactalo para coordinar la transferencia.
+                  </div>
+                )}
+
+                <div className="form-label" style={{marginTop:12}}>Comprobante de transferencia (obligatorio)</div>
+                <input type="file" accept="image/*,application/pdf" onChange={handleComprobanteChange}/>
+                {comprobante && (
+                  <div style={{fontSize:12, color:'#16a34a', marginTop:4}}>Adjunto: {comprobante.name}</div>
+                )}
+                <div style={{fontSize:12, color:'#888', marginTop:4}}>Imagen o PDF, máximo 5 MB.</div>
+              </div>
             )}
             {/* ✅ NUEVO: checkbox para recordar datos */}
             <div style={{display:'flex', alignItems:'center', gap:8, margin:'4px 0 16px'}}>
