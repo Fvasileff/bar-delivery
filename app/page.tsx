@@ -6,10 +6,19 @@ import { supabase } from '@/lib/supabase'
 interface Categoria { id: number; nombre: string; orden: number }
 interface Producto { id: number; nombre: string; descripcion: string; precio: number; emoji: string; categoria_id: number; activo: boolean; orden: number; imagen_url?: string }
 interface CartItem extends Producto { qty: number }
+interface ConfigBar {
+  nombre_bar: string; costo_envio: number; pedido_minimo: number
+  esta_abierto: boolean; horario_apertura: string; horario_cierre: string
+}
+
+function generarPathComprobante(extension: string) {
+  const sufijo = Math.random().toString(36).slice(2, 10)
+  return `pedidos/${Date.now()}-${sufijo}.${extension}`
+}
 
 export default function Home() {
   const [categorias, setCategorias] = useState<Categoria[]>([])
-  const [config, setConfig] = useState<any>(null)
+  const [config, setConfig] = useState<ConfigBar | null>(null)
   const [productos, setProductos] = useState<Producto[]>([])
   const [currentCat, setCurrentCat] = useState('Todo')
   const [cart, setCart] = useState<Record<number, CartItem>>({})
@@ -34,14 +43,15 @@ export default function Home() {
   // antes estaba mezclado con el de Supabase y fallaba inconsistentemente
   useEffect(() => {
     const guardado = localStorage.getItem('datosCliente')
-    if (guardado) {
-      const datos = JSON.parse(guardado)
+    if (!guardado) return
+    const datos = JSON.parse(guardado)
+    queueMicrotask(() => {
       setNombre(datos.nombre || '')
       setTel(datos.tel || '')
       setDir(datos.dir || '')
       setRef(datos.ref || '')
       setRecordar(true)
-    }
+    })
   }, [])
 
   useEffect(() => {
@@ -218,7 +228,7 @@ export default function Home() {
       let comprobantePath: string | null = null
       if (pagoSel === 'transferencia' && comprobante) {
         const ext = (comprobante.name.split('.').pop() || 'jpg').toLowerCase()
-        const path = `pedidos/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`
+        const path = generarPathComprobante(ext)
         const { error: uploadError } = await supabase.storage
           .from('comprobantes')
           .upload(path, comprobante, { contentType: comprobante.type, upsert: false })

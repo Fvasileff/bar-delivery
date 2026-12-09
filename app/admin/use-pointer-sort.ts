@@ -11,9 +11,9 @@ export function usePointerSort(
   const dragOverRef = useRef<SortablePosition | null>(null)
   const onReorderRef = useRef(onReorder)
 
-  draggingRef.current = dragging
-  dragOverRef.current = dragOver
-  onReorderRef.current = onReorder
+  useEffect(() => {
+    onReorderRef.current = onReorder
+  }, [onReorder])
 
   const updateOverFromPoint = useCallback((clientX: number, clientY: number) => {
     const drag = draggingRef.current
@@ -24,7 +24,9 @@ export function usePointerSort(
     const group = row.dataset.sortableGroup
     const index = Number(row.dataset.sortableIndex)
     if (group === drag.group && !Number.isNaN(index) && index !== drag.index) {
-      setDragOver({ group, index })
+      const next = { group, index }
+      dragOverRef.current = next
+      setDragOver(next)
     }
   }, [])
 
@@ -34,6 +36,8 @@ export function usePointerSort(
     if (drag && over && drag.group === over.group && drag.index !== over.index) {
       onReorderRef.current(drag.group, drag.index, over.index)
     }
+    draggingRef.current = null
+    dragOverRef.current = null
     setDragging(null)
     setDragOver(null)
   }, [])
@@ -43,6 +47,8 @@ export function usePointerSort(
     e.preventDefault()
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     const pos = { group, index }
+    draggingRef.current = pos
+    dragOverRef.current = pos
     setDragging(pos)
     setDragOver(pos)
   }, [])

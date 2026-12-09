@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 
@@ -8,8 +8,20 @@ export default function Login() {
   const [usuario, setUsuario] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [mensaje, setMensaje] = useState('')
   const [loading, setLoading] = useState(false)
   const router = useRouter()
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    queueMicrotask(() => {
+      if (params.get('actualizada') === '1') {
+        setMensaje('Contraseña actualizada. Ya podés ingresar.')
+      } else if (params.get('error') === 'recuperacion') {
+        setError('El enlace de recuperación no es válido o expiró.')
+      }
+    })
+  }, [])
 
   async function ingresar() {
     if (!usuario || !password) { 
@@ -19,21 +31,35 @@ export default function Login() {
     
     setLoading(true)
     setError('')
+    setMensaje('')
 
     try {
-      const { error: authError } = await supabase.auth.signInWithPassword({
+      const { data, error: authError } = await supabase.auth.signInWithPassword({
         email: usuario,
         password: password,
       })
 
-      if (authError) {
+      if (authError || !data.user) {
         setError('Email o contraseña incorrectos')
         setLoading(false)
-      } else {
-        router.push('/admin')
-        router.refresh()
+        return
       }
-    } catch (err) {
+
+      const { data: perfil } = await supabase
+        .from('usuarios')
+        .select('debe_cambiar_password')
+        .eq('id', data.user.id)
+        .maybeSingle()
+
+      if (perfil?.debe_cambiar_password) {
+        router.push('/admin/login/restablecer?forzado=1')
+        router.refresh()
+        return
+      }
+
+      router.push('/admin')
+      router.refresh()
+    } catch {
       setError('Error de conexión')
       setLoading(false)
     }
@@ -72,6 +98,12 @@ export default function Login() {
             onKeyDown={e => e.key === 'Enter' && ingresar()}
           />
         </div>
+
+        {mensaje && (
+          <div style={{ background:'#dcfce7', color:'#16a34a', padding:'10px 14px', borderRadius:8, fontSize:13, marginBottom:16 }}>
+            {mensaje}
+          </div>
+        )}
 
         {error && (
           <div style={{ background:'#fee2e2', color:'#dc2626', padding:'10px 14px', borderRadius:8, fontSize:13, marginBottom:16 }}>

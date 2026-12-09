@@ -19,7 +19,7 @@ export async function GET() {
     .select('*')
     .single()
 
-  if (errorCats || errorProds) {
+  if (errorCats || errorProds || errorConfig) {
     return NextResponse.json({ error: 'Error al obtener el menú' }, { status: 500 })
   }
 

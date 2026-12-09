@@ -33,6 +33,16 @@ async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL('/admin/login', request.url))
   }
 
+  const { data: perfil, error } = await supabase
+    .from('usuarios')
+    .select('activo')
+    .eq('id', user.id)
+    .maybeSingle()
+
+  if (error || !perfil?.activo) {
+    return NextResponse.redirect(new URL('/admin/login?inactivo=1', request.url))
+  }
+
   return response
 }
 

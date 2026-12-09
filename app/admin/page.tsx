@@ -1,9 +1,18 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { formatearMoneda, formatearMonedaCompacta } from '@/lib/format'
+import {
+  esAdmin,
+  obtenerRolActual,
+  puedeVerTab,
+  tabInicial,
+  type AdminTab,
+  type Rol,
+} from '@/lib/roles'
 import { usePointerSort } from './use-pointer-sort'
+import UsuariosPanel from './usuarios-panel'
 import './admin.css'
 
 interface Categoria { id: number; nombre: string; orden: number; activo: boolean }
@@ -16,6 +25,35 @@ interface Configuracion {
   id: number; nombre_bar: string; costo_envio: number
   pedido_minimo: number; esta_abierto: boolean
   horario_apertura: string; horario_cierre: string
+}
+interface PedidoItem {
+  id: number; producto_id?: number; nombre: string; precio: number; cantidad: number
+}
+interface Pedido {
+  id: number; numero: string; cliente_nombre: string; cliente_tel: string
+  direccion: string; referencia: string | null; nota: string | null
+  metodo_pago: 'efectivo' | 'transferencia' | null
+  vuelto: number | null; subtotal?: number; envio?: number; total: number
+  estado: string; created_at: string; comprobante_path?: string | null
+  pedido_items?: PedidoItem[]
+}
+interface VentaItem { nombre: string; cantidad: number; precio: number }
+interface PedidoVenta {
+  id: number; total: number; envio: number
+  metodo_pago: 'efectivo' | 'transferencia' | null
+  created_at: string; pedido_items: VentaItem[]
+}
+interface Gasto {
+  id: number; fecha: string; concepto: string; categoria: string
+  monto: number; metodo_pago: string; notas: string | null; created_at: string
+}
+interface Arqueo {
+  id: number; periodo_tipo: string; desde: string; hasta: string
+  fondo_inicial: number; ventas_total: number; ventas_efectivo: number
+  ventas_transferencia: number; ventas_sin_especificar: number; ventas_envio: number
+  gastos_total: number; gastos_efectivo: number; gastos_transferencia: number
+  efectivo_esperado: number; efectivo_contado: number | null
+  diferencia: number | null; resultado: number; notas: string | null; created_at: string
 }
 
 function tiempoRelativo(fecha: string) {
@@ -49,7 +87,6 @@ function etiquetaCategoriaGasto(categoria: string | null | undefined) {
 }
 
 const TZ_TUCUMAN = 'America/Argentina/Tucuman'
-const OFFSET_TUCUMAN = '-03:00'
 
 function partesTucuman(fecha: Date | string) {
   const d = typeof fecha === 'string' ? new Date(fecha) : fecha
@@ -116,19 +153,13 @@ function obtenerRango(periodo: PeriodoVentas, desdeStr: string, hastaStr: string
   return hasta >= desde ? { desde, hasta } : { desde: hasta, hasta: desde }
 }
 
-function limiteInicioTucuman(ymd: string) {
-  return `${ymd}T00:00:00${OFFSET_TUCUMAN}`
-}
-
-function limiteFinExclusivoTucuman(ymd: string) {
-  return `${sumarDiasYMD(ymd, 1)}T00:00:00${OFFSET_TUCUMAN}`
-}
-
 export default function Admin() {
   const [categorias, setCategorias] = useState<Categoria[]>([])
   const [productos, setProductos] = useState<Producto[]>([])
-  const [pedidos, setPedidos] = useState<any[]>([])
-  const [tab, setTab] = useState<'productos'|'categorias'|'pedidos'|'ventas'|'config'>('productos')
+  const [pedidos, setPedidos] = useState<Pedido[]>([])
+  const [tab, setTab] = useState<AdminTab>('pedidos')
+  const [rol, setRol] = useState<Rol | null>(null)
+  const [cargandoRol, setCargandoRol] = useState(true)
   const [editando, setEditando] = useState<Producto|null>(null)
   const [editandoCat, setEditandoCat] = useState<Categoria|null>(null)
   const [form, setForm] = useState({ nombre:'', descripcion:'', precio:'', emoji:'🍽️', categoria_id:'' })
@@ -144,12 +175,12 @@ export default function Admin() {
   const [periodo, setPeriodo] = useState<PeriodoVentas>('hoy')
   const [desdePersonalizado, setDesdePersonalizado] = useState(() => hoyTucuman())
   const [hastaPersonalizado, setHastaPersonalizado] = useState(() => hoyTucuman())
-  const [pedidosVentas, setPedidosVentas] = useState<any[]>([])
+  const [pedidosVentas, setPedidosVentas] = useState<PedidoVenta[]>([])
   const [cargandoVentas, setCargandoVentas] = useState(false)
   const [errorVentas, setErrorVentas] = useState<string | null>(null)
   const [ventasPaginadas, setVentasPaginadas] = useState(false)
   const [ventasRevision, setVentasRevision] = useState(0)
-  const [gastos, setGastos] = useState<any[]>([])
+  const [gastos, setGastos] = useState<Gasto[]>([])
   const [cargandoGastos, setCargandoGastos] = useState(false)
   const [errorGastos, setErrorGastos] = useState<string | null>(null)
   const [gastosPaginados, setGastosPaginados] = useState(false)
@@ -162,19 +193,21 @@ export default function Admin() {
   const [fondoInicial, setFondoInicial] = useState('')
   const [efectivoContado, setEfectivoContado] = useState('')
   const [notasArqueo, setNotasArqueo] = useState('')
-  const [arqueos, setArqueos] = useState<any[]>([])
+  const [arqueos, setArqueos] = useState<Arqueo[]>([])
   const [cargandoArqueos, setCargandoArqueos] = useState(false)
   const [errorArqueos, setErrorArqueos] = useState<string | null>(null)
   const [arqueosPaginados, setArqueosPaginados] = useState(false)
   const [arqueosRevision, setArqueosRevision] = useState(0)
   const [guardandoArqueo, setGuardandoArqueo] = useState(false)
-  const [ahora, setAhora] = useState(Date.now())
 
   const [busqueda, setBusqueda] = useState('')
   const [filtroEstado, setFiltroEstado] = useState<'todos'|'pendiente'|'preparando'|'en camino'|'entregado'>('todos')
 
-  const [pedidoParaImprimir, setPedidoParaImprimir] = useState<any | null>(null)
-  const [autoImprimir, setAutoImprimir] = useState(false)
+  const [pedidoParaImprimir, setPedidoParaImprimir] = useState<Pedido | null>(null)
+  const [autoImprimir, setAutoImprimir] = useState(() => {
+    if (typeof window === 'undefined') return false
+    return localStorage.getItem('autoImprimir') === 'true'
+  })
 
   const [menuAbierto, setMenuAbierto] = useState(false)
   const [config, setConfig] = useState<Configuracion | null>(null)
@@ -185,17 +218,30 @@ export default function Admin() {
   const [formPago, setFormPago] = useState({ titular: '', cbu: '', alias: '' })
 
   const [audioActivado, setAudioActivado] = useState(false)
-  const [permisoNoti, setPermisoNoti] = useState<NotificationPermission>('default')
+  const [permisoNoti, setPermisoNoti] = useState<NotificationPermission>(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return Notification.permission
+    }
+    return 'default'
+  })
 
   useEffect(() => {
-    if ('Notification' in window) {
-      setPermisoNoti(Notification.permission)
-      if (Notification.permission === 'default') {
-        Notification.requestPermission().then(p => setPermisoNoti(p))
-      }
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().then(p => setPermisoNoti(p))
     }
-    const cachedAutoPrint = localStorage.getItem('autoImprimir') === 'true'
-    setAutoImprimir(cachedAutoPrint)
+  }, [])
+
+  useEffect(() => {
+    let activo = true
+    obtenerRolActual().then(rolActual => {
+      if (!activo) return
+      setRol(rolActual)
+      if (rolActual) setTab(tabInicial(rolActual))
+      setCargandoRol(false)
+    })
+    return () => {
+      activo = false
+    }
   }, [])
 
   const activarSonido = () => {
@@ -209,18 +255,18 @@ export default function Admin() {
     })
   }
 
-  const notificarPedido = () => {
+  const notificarPedido = useCallback(() => {
     if (audioActivado) {
       const audio = new Audio('/notificacion.mp3')
       audio.play().catch(() => {})
     }
     if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification('🛵 Nuevo pedido — Bar El Rincón', {
+      new Notification(`🛵 Nuevo pedido — ${config?.nombre_bar || 'Bar'}`, {
         body: 'Entrá al panel para verlo',
         icon: '/favicon.ico',
       })
     }
-  }
+  }, [audioActivado, config?.nombre_bar])
 
   const cerrarSesion = async () => {
     try {
@@ -233,12 +279,12 @@ export default function Admin() {
     }
   };
 
-  function imprimirPedido(pedido: any) {
+  const imprimirPedido = useCallback((pedido: Pedido) => {
     setPedidoParaImprimir(pedido)
     setTimeout(() => {
       window.print()
     }, 250)
-  }
+  }, [])
 
   const handleToggleAutoImprimir = (val: boolean) => {
     setAutoImprimir(val)
@@ -261,7 +307,7 @@ export default function Admin() {
             cargarDatos().then((nuevosPeds) => {
               const isAuto = localStorage.getItem('autoImprimir') === 'true'
               if (isAuto && nuevosPeds) {
-                const nuevo = nuevosPeds.find((p: any) => p.id === payload.new.id)
+                const nuevo = nuevosPeds.find(p => p.id === payload.new.id)
                 if (nuevo) {
                   imprimirPedido(nuevo)
                 }
@@ -294,16 +340,11 @@ export default function Admin() {
       )
       .subscribe()
 
-    const intervaloReloj = setInterval(() => {
-      setAhora(Date.now())
-    }, 60000)
-
     return () => {
       supabase.removeChannel(canalPedidos)
       supabase.removeChannel(canalConfig)
-      clearInterval(intervaloReloj)
     }
-  }, [audioActivado]) // Aquí termina PERFECTAMENTE el useEffect
+  }, [notificarPedido, imprimirPedido]) // Aquí termina PERFECTAMENTE el useEffect
 
   // Ahora sí, cargarDatos queda afuera del useEffect y limpia de errores
  
@@ -339,7 +380,7 @@ export default function Admin() {
     return peds || []
   }
 
-  function resumirVentas(peds: any[]) {
+  function resumirVentas(peds: PedidoVenta[]) {
     let total = 0, efectivo = 0, transferencia = 0, sinEspecificar = 0, envio = 0
     let sinEspecificarCantidad = 0
     peds.forEach(p => {
@@ -353,9 +394,9 @@ export default function Admin() {
     return { total, efectivo, transferencia, sinEspecificar, sinEspecificarCantidad, envio, pedidos: peds.length }
   }
 
-  function topProductos(peds: any[]) {
+  function topProductos(peds: PedidoVenta[]) {
     const mapa: Record<string, { nombre: string; cantidad: number; total: number }> = {}
-    peds.forEach(p => (p.pedido_items || []).forEach((item: any) => {
+    peds.forEach(p => (p.pedido_items || []).forEach(item => {
       if (!mapa[item.nombre]) mapa[item.nombre] = { nombre: item.nombre, cantidad: 0, total: 0 }
       mapa[item.nombre].cantidad += item.cantidad
       mapa[item.nombre].total += item.precio * item.cantidad
@@ -363,7 +404,7 @@ export default function Admin() {
     return Object.values(mapa).sort((a, b) => b.cantidad - a.cantidad)
   }
 
-  function puntosVentas(peds: any[], desde: string, hasta: string) {
+  function puntosVentas(peds: PedidoVenta[], desde: string, hasta: string) {
     const desdeMs = parseYMD(desde)
     const hastaMs = parseYMD(hasta)
     if (desdeMs === null || hastaMs === null) return { puntos: [], porMes: false }
@@ -398,7 +439,7 @@ export default function Admin() {
   }
 
   useEffect(() => {
-    if (tab !== 'ventas') return
+    if (tab !== 'ventas' || !esAdmin(rol)) return
     let activo = true
     const rango = obtenerRango(periodo, desdePersonalizado, hastaPersonalizado)
 
@@ -406,36 +447,18 @@ export default function Admin() {
       setCargandoVentas(true)
       setErrorVentas(null)
       try {
-        const pageSize = 1000
-        const maxPaginas = 100
-        let desdeFila = 0
-        let paginas = 0
-        let acumulado: any[] = []
-        let huboPaginaCompleta = false
-
-        while (true) {
-          const { data, error } = await supabase
-            .from('pedidos')
-            .select('id,total,envio,metodo_pago,created_at,pedido_items(nombre,cantidad,precio)')
-            .eq('estado', 'entregado')
-            .gte('created_at', limiteInicioTucuman(rango.desde))
-            .lt('created_at', limiteFinExclusivoTucuman(rango.hasta))
-            .order('created_at', { ascending: true })
-            .range(desdeFila, desdeFila + pageSize - 1)
-
-          if (error) throw error
-          const lote = data || []
-          acumulado = acumulado.concat(lote)
-          paginas += 1
-          if (lote.length === pageSize) huboPaginaCompleta = true
-          if (lote.length < pageSize || paginas >= maxPaginas) break
-          desdeFila += pageSize
+        const params = new URLSearchParams({ desde: rango.desde, hasta: rango.hasta })
+        const res = await fetch(`/api/admin/ventas?${params.toString()}`, {
+          cache: 'no-store',
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          throw new Error(data.error || 'No se pudieron cargar las ventas')
         }
-
         if (!activo) return
-        setPedidosVentas(acumulado)
-        setVentasPaginadas(huboPaginaCompleta)
-      } catch (e: any) {
+        setPedidosVentas((data.pedidos ?? []) as PedidoVenta[])
+        setVentasPaginadas(Boolean(data.paginado))
+      } catch (e) {
         if (!activo) return
         setPedidosVentas([])
         setErrorVentas('No se pudieron cargar las ventas del período. Intentá de nuevo.')
@@ -447,10 +470,10 @@ export default function Admin() {
 
     cargarVentas()
     return () => { activo = false }
-  }, [tab, periodo, desdePersonalizado, hastaPersonalizado, ventasRevision])
+  }, [tab, rol, periodo, desdePersonalizado, hastaPersonalizado, ventasRevision])
 
   useEffect(() => {
-    if (tab !== 'ventas') return
+    if (tab !== 'ventas' || !esAdmin(rol)) return
     let activo = true
     const rango = obtenerRango(periodo, desdePersonalizado, hastaPersonalizado)
 
@@ -462,7 +485,7 @@ export default function Admin() {
         const maxPaginas = 100
         let desdeFila = 0
         let paginas = 0
-        let acumulado: any[] = []
+        let acumulado: Gasto[] = []
         let huboPaginaCompleta = false
 
         while (true) {
@@ -487,7 +510,7 @@ export default function Admin() {
         if (!activo) return
         setGastos(acumulado)
         setGastosPaginados(huboPaginaCompleta)
-      } catch (e: any) {
+      } catch (e) {
         if (!activo) return
         setGastos([])
         setErrorGastos('No se pudieron cargar los gastos del período. Intentá de nuevo.')
@@ -499,10 +522,10 @@ export default function Admin() {
 
     cargarGastos()
     return () => { activo = false }
-  }, [tab, periodo, desdePersonalizado, hastaPersonalizado, gastosRevision])
+  }, [tab, rol, periodo, desdePersonalizado, hastaPersonalizado, gastosRevision])
 
   useEffect(() => {
-    if (tab !== 'ventas') return
+    if (tab !== 'ventas' || !esAdmin(rol)) return
     let activo = true
 
     async function cargarArqueos() {
@@ -513,7 +536,7 @@ export default function Admin() {
         const maxPaginas = 100
         let desdeFila = 0
         let paginas = 0
-        let acumulado: any[] = []
+        let acumulado: Arqueo[] = []
         let huboPaginaCompleta = false
 
         while (true) {
@@ -535,7 +558,7 @@ export default function Admin() {
         if (!activo) return
         setArqueos(acumulado)
         setArqueosPaginados(huboPaginaCompleta)
-      } catch (e: any) {
+      } catch (e) {
         if (!activo) return
         setArqueos([])
         setErrorArqueos('No se pudieron cargar los arqueos guardados.')
@@ -547,9 +570,9 @@ export default function Admin() {
 
     cargarArqueos()
     return () => { activo = false }
-  }, [tab, arqueosRevision])
+  }, [tab, rol, arqueosRevision])
 
-  function resumirGastos(lista: any[]) {
+  function resumirGastos(lista: Gasto[]) {
     let total = 0, efectivo = 0, transferencia = 0
     lista.forEach(g => {
       const monto = Number(g.monto) || 0
@@ -560,7 +583,7 @@ export default function Admin() {
     return { total, efectivo, transferencia, cantidad: lista.length }
   }
 
-  function abrirEditarGasto(g: any) {
+  function abrirEditarGasto(g: Gasto) {
     setEditandoGasto(g.id)
     setFormGasto({
       fecha: g.fecha,
@@ -616,7 +639,7 @@ export default function Admin() {
     setGastosRevision(v => v + 1)
   }
 
-  async function borrarGasto(g: any) {
+  async function borrarGasto(g: Gasto) {
     if (!confirm(`¿Borrar el gasto "${g.concepto}" de ${formatearFechaYMD(g.fecha)}?`)) return
     const { error } = await supabase.from('gastos').delete().eq('id', g.id)
     if (error) { alert(`Error: ${error.message}`); return }
@@ -683,13 +706,6 @@ export default function Admin() {
     alert('Arqueo guardado')
   }
 
-  function abrirNuevo() {
-    setEditando(null)
-    setForm({ nombre:'', descripcion:'', precio:'', emoji:'🍽️', categoria_id: categorias[0]?.id?.toString() || '' })
-    setImagenFile(null)
-    setImagenPreview('')
-  }
-
   function abrirEditar(p: Producto) {
     setEditando(p)
     setForm({ nombre: p.nombre, descripcion: p.descripcion, precio: p.precio.toString(), emoji: p.emoji, categoria_id: p.categoria_id.toString() })
@@ -742,7 +758,20 @@ export default function Admin() {
         const { data: urlData } = supabase.storage.from('productos').getPublicUrl(fileName)
         imagen_url = urlData.publicUrl
       }
-      const data: any = { nombre: form.nombre, descripcion: form.descripcion, precio: parseInt(form.precio), emoji: form.emoji, categoria_id: parseInt(form.categoria_id) }
+      const data: {
+        nombre: string
+        descripcion: string
+        precio: number
+        emoji: string
+        categoria_id: number
+        imagen_url?: string
+      } = {
+        nombre: form.nombre,
+        descripcion: form.descripcion,
+        precio: parseInt(form.precio),
+        emoji: form.emoji,
+        categoria_id: parseInt(form.categoria_id),
+      }
       if (imagen_url) data.imagen_url = imagen_url
       if (editando) {
         const result = await supabase.from('productos').update(data).eq('id', editando.id)
@@ -809,11 +838,6 @@ export default function Admin() {
     return Math.max(...categorias.map(c => c.orden)) + 1
   }
 
-  function abrirNuevaCat() {
-    setEditandoCat(null)
-    setFormCat({ nombre:'' })
-  }
-
   function abrirEditarCat(c: Categoria) {
     setEditandoCat(c)
     setFormCat({ nombre: c.nombre })
@@ -876,8 +900,13 @@ export default function Admin() {
     }
     // Al finalizar, confirmamos el método elegido por el cliente en el mismo update:
     // si el update de metodo_pago falla, el pedido no cambia de estado.
-    const cambios: { estado: string; metodo_pago?: string } = { estado }
-    if (estado === 'entregado') cambios.metodo_pago = metodoActual as string
+    const cambios: {
+      estado: string
+      metodo_pago?: 'efectivo' | 'transferencia'
+    } = { estado }
+    if (estado === 'entregado') {
+      cambios.metodo_pago = metodoActual as 'efectivo' | 'transferencia'
+    }
     const { error } = await supabase.from('pedidos').update(cambios).eq('id', id)
     if (error) { alert(`Error: ${error.message}`); return }
     setPedidos(prev => prev.map(p => p.id === id ? { ...p, ...cambios } : p))
@@ -922,7 +951,18 @@ export default function Admin() {
     cargarDatos()
   }
 
-  if (loading) return <div className="admin-loading">Cargando datos...</div>
+  if (loading || cargandoRol) return <div className="admin-loading">Cargando datos...</div>
+
+  if (!rol) {
+    return (
+      <div className="admin-loading" style={{ flexDirection: 'column', gap: 12 }}>
+        <div>Tu usuario no tiene un rol asignado o está inactivo.</div>
+        <button className="admin-btn-primary" onClick={cerrarSesion}>
+          Cerrar sesión
+        </button>
+      </div>
+    )
+  }
 
   const pedidosFiltrados = pedidos.filter(p => {
     if (filtroEstado !== 'todos' && p.estado !== filtroEstado) return false
@@ -989,11 +1029,22 @@ export default function Admin() {
           <div className="admin-header-left">
             <h1 className="admin-title">Bar El Rincón</h1>
             <nav className="admin-tabs">
-              <button className={`admin-tab ${tab==='productos' ? 'active' : ''}`} onClick={() => setTab('productos')}>Productos</button>
-              <button className={`admin-tab ${tab==='categorias' ? 'active' : ''}`} onClick={() => setTab('categorias')}>Categorías</button>
+              {puedeVerTab(rol, 'productos') && (
+                <button className={`admin-tab ${tab==='productos' ? 'active' : ''}`} onClick={() => setTab('productos')}>Productos</button>
+              )}
+              {puedeVerTab(rol, 'categorias') && (
+                <button className={`admin-tab ${tab==='categorias' ? 'active' : ''}`} onClick={() => setTab('categorias')}>Categorías</button>
+              )}
               <button className={`admin-tab ${tab==='pedidos' ? 'active' : ''}`} onClick={() => setTab('pedidos')}>Pedidos ({pedidos.length})</button>
-              <button className={`admin-tab ${tab==='ventas' ? 'active' : ''}`} onClick={() => setTab('ventas')}>Ventas</button>
-              <button className={`admin-tab ${tab==='config' ? 'active' : ''}`} onClick={() => setTab('config')}>⚙️ Config</button>
+              {puedeVerTab(rol, 'ventas') && (
+                <button className={`admin-tab ${tab==='ventas' ? 'active' : ''}`} onClick={() => setTab('ventas')}>Ventas</button>
+              )}
+              {puedeVerTab(rol, 'usuarios') && (
+                <button className={`admin-tab ${tab==='usuarios' ? 'active' : ''}`} onClick={() => setTab('usuarios')}>Usuarios</button>
+              )}
+              {puedeVerTab(rol, 'config') && (
+                <button className={`admin-tab ${tab==='config' ? 'active' : ''}`} onClick={() => setTab('config')}>⚙️ Config</button>
+              )}
             </nav>
           </div>
 
@@ -1033,11 +1084,22 @@ export default function Admin() {
         </div>
 
         <nav className="admin-drawer-tabs">
-          <button className={`admin-drawer-tab ${tab==='productos' ? 'active' : ''}`} onClick={() => { setTab('productos'); setMenuAbierto(false); }}>Productos</button>
-          <button className={`admin-drawer-tab ${tab==='categorias' ? 'active' : ''}`} onClick={() => { setTab('categorias'); setMenuAbierto(false); }}>Categorías</button>
+          {puedeVerTab(rol, 'productos') && (
+            <button className={`admin-drawer-tab ${tab==='productos' ? 'active' : ''}`} onClick={() => { setTab('productos'); setMenuAbierto(false); }}>Productos</button>
+          )}
+          {puedeVerTab(rol, 'categorias') && (
+            <button className={`admin-drawer-tab ${tab==='categorias' ? 'active' : ''}`} onClick={() => { setTab('categorias'); setMenuAbierto(false); }}>Categorías</button>
+          )}
           <button className={`admin-drawer-tab ${tab==='pedidos' ? 'active' : ''}`} onClick={() => { setTab('pedidos'); setMenuAbierto(false); }}>Pedidos ({pedidos.length})</button>
-          <button className={`admin-drawer-tab ${tab==='ventas' ? 'active' : ''}`} onClick={() => { setTab('ventas'); setMenuAbierto(false); }}>Ventas</button>
-          <button className={`admin-drawer-tab ${tab==='config' ? 'active' : ''}`} onClick={() => { setTab('config'); setMenuAbierto(false); }}>⚙️ Config</button>
+          {puedeVerTab(rol, 'ventas') && (
+            <button className={`admin-drawer-tab ${tab==='ventas' ? 'active' : ''}`} onClick={() => { setTab('ventas'); setMenuAbierto(false); }}>Ventas</button>
+          )}
+          {puedeVerTab(rol, 'usuarios') && (
+            <button className={`admin-drawer-tab ${tab==='usuarios' ? 'active' : ''}`} onClick={() => { setTab('usuarios'); setMenuAbierto(false); }}>Usuarios</button>
+          )}
+          {puedeVerTab(rol, 'config') && (
+            <button className={`admin-drawer-tab ${tab==='config' ? 'active' : ''}`} onClick={() => { setTab('config'); setMenuAbierto(false); }}>⚙️ Config</button>
+          )}
         </nav>
 
         <div className="admin-drawer-actions">
@@ -1062,7 +1124,7 @@ export default function Admin() {
 <main className="admin-content">
   
   {/* TAB: PRODUCTOS */}
-  {tab === 'productos' && (
+  {tab === 'productos' && puedeVerTab(rol, 'productos') && (
     <div className="admin-dashboard-grid">
       {/* Editor de Producto */}
       <div className="admin-card">
@@ -1166,7 +1228,7 @@ export default function Admin() {
         )}
 
       {/* TAB: CATEGORÍAS */}
-        {tab === 'categorias' && (
+        {tab === 'categorias' && puedeVerTab(rol, 'categorias') && (
           <div className="admin-dashboard-grid">
             {/* Editor de Categorías */}
             <div className="admin-card">
@@ -1220,7 +1282,7 @@ export default function Admin() {
         )}
 
       {/* TAB: PEDIDOS */}
-          {tab === 'pedidos' && (
+          {tab === 'pedidos' && puedeVerTab(rol, 'pedidos') && (
             <div>
               <div className="admin-realtime">
                 <span className="admin-pulse-dot"></span>
@@ -1286,10 +1348,10 @@ export default function Admin() {
                         <span className={`admin-badge ${p.estado}`}>{p.estado}</span>
                       </div>
 
-                      {p.pedido_items?.length > 0 && (
+                      {(p.pedido_items?.length ?? 0) > 0 && (
                         <div className="admin-pedido-items-box">
                           <div className="admin-pedido-items-title">Detalle del Pedido</div>
-                          {p.pedido_items.map((item: any) => (
+                          {p.pedido_items?.map(item => (
                             <div key={item.id} className="admin-pedido-item">
                               <span>
                                 <span className="admin-pedido-qty">{item.cantidad}x</span>
@@ -1351,7 +1413,7 @@ export default function Admin() {
             </div>
           )}
         {/* TAB: VENTAS */}
-        {tab === 'ventas' && (
+        {tab === 'ventas' && puedeVerTab(rol, 'ventas') && (
           <div>
             <div className="admin-card" style={{marginBottom: 20}}>
               <div style={{display:'flex', gap:8, flexWrap:'wrap'}}>
@@ -1713,7 +1775,7 @@ export default function Admin() {
         )}
 
         {/* TAB: CONFIGURACIÓN */}
-        {tab === 'config' && (
+        {tab === 'config' && puedeVerTab(rol, 'config') && (
           <div className="admin-dashboard-grid">
             
             <div className="admin-card">
@@ -1805,37 +1867,41 @@ export default function Admin() {
                 </div>
               </div>
 
-              <div className="admin-card" style={{ marginTop: 20 }}>
-                <h2 className="admin-card-title">🏦 Datos bancarios (transferencias)</h2>
+              {esAdmin(rol) && (
+                <div className="admin-card" style={{ marginTop: 20 }}>
+                  <h2 className="admin-card-title">🏦 Datos bancarios (transferencias)</h2>
 
-                <div className="admin-label">Titular de la cuenta</div>
-                <input className="admin-input" value={formPago.titular}
-                  onChange={e => setFormPago({...formPago, titular: e.target.value})}
-                  placeholder="Nombre y apellido / razón social"/>
+                  <div className="admin-label">Titular de la cuenta</div>
+                  <input className="admin-input" value={formPago.titular}
+                    onChange={e => setFormPago({...formPago, titular: e.target.value})}
+                    placeholder="Nombre y apellido / razón social"/>
 
-                <div className="admin-label">CBU (22 dígitos)</div>
-                <input className="admin-input" inputMode="numeric" maxLength={22}
-                  value={formPago.cbu}
-                  onChange={e => setFormPago({...formPago, cbu: e.target.value.replace(/\D/g, '').slice(0, 22)})}
-                  placeholder="0000000000000000000000"/>
+                  <div className="admin-label">CBU (22 dígitos)</div>
+                  <input className="admin-input" inputMode="numeric" maxLength={22}
+                    value={formPago.cbu}
+                    onChange={e => setFormPago({...formPago, cbu: e.target.value.replace(/\D/g, '').slice(0, 22)})}
+                    placeholder="0000000000000000000000"/>
 
-                <div className="admin-label">Alias (6 a 20 caracteres)</div>
-                <input className="admin-input" maxLength={20} value={formPago.alias}
-                  onChange={e => setFormPago({...formPago, alias: e.target.value})}
-                  placeholder="bar.rincon.tuc"/>
+                  <div className="admin-label">Alias (6 a 20 caracteres)</div>
+                  <input className="admin-input" maxLength={20} value={formPago.alias}
+                    onChange={e => setFormPago({...formPago, alias: e.target.value})}
+                    placeholder="bar.rincon.tuc"/>
 
-                <div style={{ fontSize: 12, color: 'var(--admin-text-muted)', marginTop: 6 }}>
-                  Se muestran en el checkout para pagos por transferencia, con botones para copiar.
+                  <div style={{ fontSize: 12, color: 'var(--admin-text-muted)', marginTop: 6 }}>
+                    Se muestran en el checkout para pagos por transferencia, con botones para copiar.
+                  </div>
+
+                  <button className="admin-btn-primary" style={{ marginTop: 8 }} onClick={guardarDatosBancarios}>
+                    Guardar datos bancarios
+                  </button>
                 </div>
-
-                <button className="admin-btn-primary" style={{ marginTop: 8 }} onClick={guardarDatosBancarios}>
-                  Guardar datos bancarios
-                </button>
-              </div>
+              )}
             </div>
 
           </div>
         )}
+
+        {tab === 'usuarios' && puedeVerTab(rol, 'usuarios') && <UsuariosPanel />}
 
       </main>
 
@@ -1873,7 +1939,7 @@ export default function Admin() {
                 <span style={{ textAlign: 'right' }}>Subt</span>
               </div>
               <div style={{ borderBottom: '1px solid #000', marginBottom: 4 }} />
-              {pedidoParaImprimir.pedido_items?.map((item: any) => (
+              {pedidoParaImprimir.pedido_items?.map(item => (
                 <div key={item.id} className="ticket-item-row">
                   <span className="ticket-qty">{item.cantidad}x</span>
                   <span>{item.nombre}</span>
