@@ -11,11 +11,6 @@ interface ConfigBar {
   esta_abierto: boolean; horario_apertura: string; horario_cierre: string
 }
 
-function generarPathComprobante(extension: string) {
-  const sufijo = Math.random().toString(36).slice(2, 10)
-  return `pedidos/${Date.now()}-${sufijo}.${extension}`
-}
-
 export default function Home() {
   const [categorias, setCategorias] = useState<Categoria[]>([])
   const [config, setConfig] = useState<ConfigBar | null>(null)
@@ -227,11 +222,24 @@ export default function Home() {
 
       let comprobantePath: string | null = null
       if (pagoSel === 'transferencia' && comprobante) {
-        const ext = (comprobante.name.split('.').pop() || 'jpg').toLowerCase()
-        const path = generarPathComprobante(ext)
+        const resFirma = await fetch('/api/pedidos/comprobante', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contentType: comprobante.type,
+            size: comprobante.size,
+          }),
+        })
+        if (!resFirma.ok) {
+          const errData = await resFirma.json().catch(() => ({}))
+          alert(errData.error || 'No se pudo preparar la subida del comprobante. Intentá de nuevo.')
+          return
+        }
+        const { path, token } = await resFirma.json()
+
         const { error: uploadError } = await supabase.storage
           .from('comprobantes')
-          .upload(path, comprobante, { contentType: comprobante.type, upsert: false })
+          .uploadToSignedUrl(path, token, comprobante, { contentType: comprobante.type })
         if (uploadError) {
           alert('No se pudo subir el comprobante. Intentá de nuevo.')
           return

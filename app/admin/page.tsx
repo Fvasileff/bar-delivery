@@ -363,6 +363,8 @@ export default function Admin() {
 
   async function guardarProducto() {
     if (!form.nombre || !form.precio) { alert('Completá nombre y precio'); return }
+    const precio = parseInt(form.precio, 10)
+    if (!Number.isFinite(precio) || precio <= 0) { alert('El precio debe ser mayor a 0'); return }
     setSubiendoImagen(true)
     try {
       let imagen_url: string | undefined = undefined
@@ -390,7 +392,7 @@ export default function Admin() {
       } = {
         nombre: form.nombre,
         descripcion: form.descripcion,
-        precio: parseInt(form.precio),
+        precio,
         emoji: form.emoji,
         categoria_id: parseInt(form.categoria_id),
       }
@@ -421,7 +423,8 @@ export default function Admin() {
   }
 
   async function toggleActivo(p: Producto) {
-    await supabase.from('productos').update({ activo: !p.activo }).eq('id', p.id)
+    const { error } = await supabase.from('productos').update({ activo: !p.activo }).eq('id', p.id)
+    if (error) { alert(`Error: ${error.message}`); return }
     cargarDatos()
   }
 
@@ -504,7 +507,8 @@ export default function Admin() {
   reordenarProdsRef.current = reordenarProductos
 
   async function toggleActivoCat(c: Categoria) {
-    await supabase.from('categorias').update({ activo: !c.activo }).eq('id', c.id)
+    const { error } = await supabase.from('categorias').update({ activo: !c.activo }).eq('id', c.id)
+    if (error) { alert(`Error: ${error.message}`); return }
     cargarDatos()
   }
 
@@ -535,13 +539,25 @@ export default function Admin() {
   }
 
   async function guardarConfig() {
-    await supabase.from('configuracion').update({
+    const costoEnvio = Number(formConfig.costo_envio)
+    const pedidoMinimo = Number(formConfig.pedido_minimo)
+    if (!Number.isFinite(costoEnvio) || costoEnvio < 0) {
+      alert('El costo de envío debe ser mayor o igual a 0')
+      return
+    }
+    if (!Number.isFinite(pedidoMinimo) || pedidoMinimo < 0) {
+      alert('El pedido mínimo debe ser mayor o igual a 0')
+      return
+    }
+
+    const { error } = await supabase.from('configuracion').update({
       nombre_bar: formConfig.nombre_bar,
-      costo_envio: parseInt(formConfig.costo_envio),
-      pedido_minimo: parseInt(formConfig.pedido_minimo),
+      costo_envio: costoEnvio,
+      pedido_minimo: pedidoMinimo,
       horario_apertura: formConfig.horario_apertura,
       horario_cierre: formConfig.horario_cierre,
     }).eq('id', 1)
+    if (error) { alert(`Error: ${error.message}`); return }
     cargarDatos()
     alert('✅ Configuración guardada')
   }
@@ -569,7 +585,8 @@ export default function Admin() {
   }
 
   async function toggleAbierto() {
-   await supabase.from('configuracion').update({ esta_abierto: !config?.esta_abierto }).eq('id', 1)
+    const { error } = await supabase.from('configuracion').update({ esta_abierto: !config?.esta_abierto }).eq('id', 1)
+    if (error) { alert(`Error: ${error.message}`); return }
     cargarDatos()
   }
 

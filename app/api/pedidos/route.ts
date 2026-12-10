@@ -2,6 +2,15 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getSupabaseAdminClient } from '@/lib/supabase-server'
 
+const MAX_COMPROBANTE_BYTES = 5 * 1024 * 1024
+const MIMES_COMPROBANTE = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+])
+
 const itemSchema = z.object({
   id: z.coerce.number().int().positive(),
   qty: z.coerce.number().int().positive().max(999),
@@ -59,6 +68,35 @@ export async function POST(request: Request) {
     if (typeof path !== 'string' || !/^pedidos\/[A-Za-z0-9._-]+$/.test(path)) {
       return NextResponse.json({ error: 'Falta el comprobante de la transferencia' }, { status: 400 })
     }
+
+    // Confirmar contra Storage que el archivo realmente se subió (y con el
+    // tamaño/tipo esperados) antes de crear el pedido.
+    const { data: archivo, error: errorArchivo } = await supabase.storage
+      .from('comprobantes')
+      .info(path)
+
+    if (errorArchivo || !archivo) {
+      const noEncontrado = errorArchivo?.status === 404 || errorArchivo?.statusCode === '404'
+      if (!noEncontrado) {
+        console.error('Error consultando el comprobante:', errorArchivo)
+      }
+      return NextResponse.json(
+        { error: noEncontrado ? 'El comprobante no se encontró. Volvé a subirlo.' : 'No se pudo validar el comprobante' },
+        { status: noEncontrado ? 400 : 500 }
+      )
+    }
+
+    if (
+      (archivo.size ?? 0) > MAX_COMPROBANTE_BYTES ||
+      !archivo.contentType ||
+      !MIMES_COMPROBANTE.has(archivo.contentType)
+    ) {
+      return NextResponse.json(
+        { error: 'El comprobante debe ser una imagen o PDF de hasta 5 MB' },
+        { status: 400 }
+      )
+    }
+
     comprobantePath = path
   }
 
