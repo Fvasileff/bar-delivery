@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireAdmin } from '@/lib/admin-auth'
-import { esRolValido, type Rol } from '@/lib/roles'
+import { esRolValido, type Rol } from '@/lib/roles-core'
 
 const rolSchema = z.enum(['admin', 'encargado', 'empleado'])
 

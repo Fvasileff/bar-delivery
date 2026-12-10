@@ -297,35 +297,49 @@ export default function Admin() {
   // Ahora sí, cargarDatos queda afuera del useEffect y limpia de errores
  
   async function cargarDatos() {
-    const [{ data: cats }, { data: prods }, { data: peds }, { data: conf }, { data: pago }] = await Promise.all([
-      supabase.from('categorias').select('*').order('orden', { ascending: true }),
-      supabase.from('productos').select('*').order('categoria_id').order('orden'),
-      supabase.from('pedidos').select('*, pedido_items(*)').order('created_at', { ascending: false }),
-      supabase.from('configuracion').select('*').single(),
-      supabase.from('config_pago').select('titular,cbu,alias').eq('id', 1).single()
-    ])
-    setCategorias(cats || [])
-    setProductos(prods || [])
-    setPedidos(peds || [])
-    if (conf) {
-      setConfig(conf)
-      setFormConfig({
-        nombre_bar: conf.nombre_bar,
-        costo_envio: conf.costo_envio.toString(),
-        pedido_minimo: conf.pedido_minimo.toString(),
-        horario_apertura: conf.horario_apertura,
-        horario_cierre: conf.horario_cierre,
-      })
+    try {
+      // Sólo pedidos operativos: no entregados o de los últimos 7 días.
+      // Evita traer todo el histórico en cada evento de realtime.
+      const desdeReciente = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+      const [{ data: cats }, { data: prods }, { data: peds }, { data: conf }, { data: pago }] = await Promise.all([
+        supabase.from('categorias').select('*').order('orden', { ascending: true }),
+        supabase.from('productos').select('*').order('categoria_id').order('orden'),
+        supabase
+          .from('pedidos')
+          .select('*, pedido_items(*)')
+          .or(`estado.neq.entregado,created_at.gte.${desdeReciente}`)
+          .order('created_at', { ascending: false })
+          .limit(500),
+        supabase.from('configuracion').select('*').single(),
+        supabase.from('config_pago').select('titular,cbu,alias').eq('id', 1).single()
+      ])
+      setCategorias(cats || [])
+      setProductos(prods || [])
+      setPedidos(peds || [])
+      if (conf) {
+        setConfig(conf)
+        setFormConfig({
+          nombre_bar: conf.nombre_bar,
+          costo_envio: conf.costo_envio.toString(),
+          pedido_minimo: conf.pedido_minimo.toString(),
+          horario_apertura: conf.horario_apertura,
+          horario_cierre: conf.horario_cierre,
+        })
+      }
+      if (pago) {
+        setFormPago({
+          titular: pago.titular || '',
+          cbu: pago.cbu || '',
+          alias: pago.alias || '',
+        })
+      }
+      return peds || []
+    } catch (error) {
+      console.error('Error cargando datos del panel:', error)
+      return []
+    } finally {
+      setLoading(false)
     }
-    if (pago) {
-      setFormPago({
-        titular: pago.titular || '',
-        cbu: pago.cbu || '',
-        alias: pago.alias || '',
-      })
-    }
-    setLoading(false)
-    return peds || []
   }
 
   function abrirEditar(p: Producto) {
@@ -363,7 +377,7 @@ export default function Admin() {
 
   async function guardarProducto() {
     if (!form.nombre || !form.precio) { alert('Completá nombre y precio'); return }
-    const precio = parseInt(form.precio, 10)
+    const precio = Number(form.precio)
     if (!Number.isFinite(precio) || precio <= 0) { alert('El precio debe ser mayor a 0'); return }
     setSubiendoImagen(true)
     try {

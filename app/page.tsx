@@ -39,14 +39,18 @@ export default function Home() {
   useEffect(() => {
     const guardado = localStorage.getItem('datosCliente')
     if (!guardado) return
-    const datos = JSON.parse(guardado)
-    queueMicrotask(() => {
-      setNombre(datos.nombre || '')
-      setTel(datos.tel || '')
-      setDir(datos.dir || '')
-      setRef(datos.ref || '')
-      setRecordar(true)
-    })
+    try {
+      const datos = JSON.parse(guardado)
+      queueMicrotask(() => {
+        setNombre(datos.nombre || '')
+        setTel(datos.tel || '')
+        setDir(datos.dir || '')
+        setRef(datos.ref || '')
+        setRecordar(true)
+      })
+    } catch {
+      localStorage.removeItem('datosCliente')
+    }
   }, [])
 
   useEffect(() => {
@@ -70,7 +74,7 @@ export default function Home() {
 
         const { data: cfg, error: e3 } = await supabase
           .from('configuracion')
-          .select('*')
+          .select('nombre_bar,costo_envio,pedido_minimo,esta_abierto,horario_apertura,horario_cierre')
           .single()
 
         const { data: cfgPago, error: e4 } = await supabase
@@ -173,6 +177,10 @@ export default function Home() {
   const cartSubtotal = cartItems.reduce((a, i) => a + i.precio * i.qty, 0)
   const envio = Number(config?.costo_envio) || 0
   const cartTotal = cartSubtotal + envio
+  const barCerrado = config?.esta_abierto === false
+  const pedidoMinimo = Number(config?.pedido_minimo) || 0
+  const cumplePedidoMinimo = pedidoMinimo <= 0 || cartSubtotal >= pedidoMinimo
+  const faltantePedidoMinimo = Math.max(0, pedidoMinimo - cartSubtotal)
 
   const copiar = async (texto: string, campo: string) => {
     try {
@@ -206,6 +214,11 @@ export default function Home() {
   // ✅ CAMBIO 2: función confirmar protegida contra doble click
   const confirmar = async () => {
     if (!nombre || !tel || !dir) { alert('Completá nombre, teléfono y dirección'); return }
+    if (barCerrado) { alert('El local está cerrado en este momento. No podés confirmar pedidos.'); return }
+    if (!cumplePedidoMinimo) {
+      alert(`El pedido mínimo es de $${pedidoMinimo.toLocaleString('es-AR')}`)
+      return
+    }
     if (pagoSel === 'transferencia' && !comprobante) {
       alert('Adjuntá el comprobante de la transferencia para confirmar el pedido')
       return
@@ -279,8 +292,15 @@ export default function Home() {
 
   const nuevoPedido = () => {
     const guardado = localStorage.getItem('datosCliente')
+    let datos: { nombre?: string; tel?: string; dir?: string; ref?: string } | null = null
     if (guardado) {
-      const datos = JSON.parse(guardado)
+      try {
+        datos = JSON.parse(guardado)
+      } catch {
+        localStorage.removeItem('datosCliente')
+      }
+    }
+    if (datos) {
       setNombre(datos.nombre || '')
       setTel(datos.tel || '')
       setDir(datos.dir || '')
@@ -399,7 +419,24 @@ export default function Home() {
           <div style={{padding:'0 16px 16px',marginTop:8}}>
             <div className="form-label">Nota para cocina (opcional)</div>
             <textarea className="nota-input" value={nota} onChange={e => setNota(e.target.value)} placeholder="Ej: sin cebolla, extra salsa..."/>
-            <button className="confirm-btn" onClick={() => setStep('datos')}>Continuar con mis datos</button>
+            {barCerrado && (
+              <div style={{background:'#fef2f2', border:'1px solid #fecaca', color:'#b91c1c', borderRadius:10, padding:'10px 12px', fontSize:13, marginBottom:10}}>
+                El local está cerrado ahora. Podés armar el pedido, pero no confirmarlo hasta que abra.
+              </div>
+            )}
+            {!cumplePedidoMinimo && (
+              <div style={{background:'#fffbeb', border:'1px solid #fde68a', color:'#92400e', borderRadius:10, padding:'10px 12px', fontSize:13, marginBottom:10}}>
+                El pedido mínimo es de ${pedidoMinimo.toLocaleString('es-AR')}. Te faltan ${faltantePedidoMinimo.toLocaleString('es-AR')}.
+              </div>
+            )}
+            <button
+              className="confirm-btn"
+              onClick={() => setStep('datos')}
+              disabled={barCerrado || !cumplePedidoMinimo}
+              style={{ opacity: barCerrado || !cumplePedidoMinimo ? 0.6 : 1, cursor: barCerrado || !cumplePedidoMinimo ? 'not-allowed' : 'pointer' }}
+            >
+              Continuar con mis datos
+            </button>
           </div>
         </>
       )}
@@ -506,12 +543,21 @@ export default function Home() {
                 Recordar mis datos para la próxima vez
               </label>
             </div>
-            {/* ✅ CAMBIO 3: botón deshabilitado mientras se envía */}
+            {barCerrado && (
+              <div style={{background:'#fef2f2', border:'1px solid #fecaca', color:'#b91c1c', borderRadius:10, padding:'10px 12px', fontSize:13, marginBottom:10}}>
+                El local está cerrado ahora. No podés confirmar pedidos hasta que abra.
+              </div>
+            )}
+            {!cumplePedidoMinimo && (
+              <div style={{background:'#fffbeb', border:'1px solid #fde68a', color:'#92400e', borderRadius:10, padding:'10px 12px', fontSize:13, marginBottom:10}}>
+                El pedido mínimo es de ${pedidoMinimo.toLocaleString('es-AR')}. Te faltan ${faltantePedidoMinimo.toLocaleString('es-AR')}.
+              </div>
+            )}
             <button
               className="confirm-btn"
               onClick={confirmar}
-              disabled={enviando}
-              style={{ opacity: enviando ? 0.6 : 1, cursor: enviando ? 'not-allowed' : 'pointer' }}
+              disabled={enviando || barCerrado || !cumplePedidoMinimo}
+              style={{ opacity: enviando || barCerrado || !cumplePedidoMinimo ? 0.6 : 1, cursor: enviando || barCerrado || !cumplePedidoMinimo ? 'not-allowed' : 'pointer' }}
             >
               {enviando ? 'Enviando...' : 'Confirmar pedido'}
             </button>
@@ -530,12 +576,6 @@ export default function Home() {
           <div className="order-num">
             <div className="order-num-label">Número de pedido</div>
             <div className="order-num-val">{pedidoNum}</div>
-          </div>
-          <div style={{textAlign:'left',marginBottom:24}}>
-            <div className="track-step"><div className="track-dot done"></div>Pedido confirmado</div>
-            <div className="track-step"><div className="track-dot active"></div>En preparación</div>
-            <div className="track-step"><div className="track-dot"></div>En camino</div>
-            <div className="track-step"><div className="track-dot"></div>Entregado</div>
           </div>
           <button className="confirm-btn" onClick={nuevoPedido}>Hacer otro pedido</button>
         </div>

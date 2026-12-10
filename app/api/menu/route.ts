@@ -1,7 +1,9 @@
-import { supabase } from '@/lib/supabase'
 import { NextResponse } from 'next/server'
+import { getSupabaseAdminClient } from '@/lib/supabase-server'
 
 export async function GET() {
+  const supabase = getSupabaseAdminClient()
+
   const { data: categorias, error: errorCats } = await supabase
     .from('categorias')
     .select('*')

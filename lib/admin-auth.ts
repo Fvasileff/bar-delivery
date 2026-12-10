@@ -3,7 +3,7 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import { getSupabaseAdminClient } from '@/lib/supabase-server'
-import { esRolValido, puedeGestionarMenu, type Rol } from '@/lib/roles'
+import { esRolValido, puedeGestionarMenu, type Rol } from '@/lib/roles-core'
 
 export interface PerfilAdmin {
   id: string
