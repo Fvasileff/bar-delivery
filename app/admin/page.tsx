@@ -147,6 +147,7 @@ export default function Admin() {
   const [hastaPersonalizado, setHastaPersonalizado] = useState(() => hoyTucuman())
   const [ventasRevision, setVentasRevision] = useState(0)
   const [gastosRevision, setGastosRevision] = useState(0)
+  const [subTabVentas, setSubTabVentas] = useState<'resumen' | 'gastos' | 'arqueo'>('resumen')
 
   const [busqueda, setBusqueda] = useState('')
   const [filtroEstado, setFiltroEstado] = useState<'todos'|'pendiente'|'preparando'|'en camino'|'entregado'>('todos')
@@ -551,7 +552,17 @@ export default function Admin() {
     if (error) { alert(`Error: ${error.message}`); return }
     setPedidos(prev => prev.map(p => p.id === id ? { ...p, ...cambios } : p))
   }
+async function verComprobante(path: string) {
+    const { data, error } = await supabase.storage
+      .from('comprobantes')
+      .createSignedUrl(path, 60 * 10)
 
+    if (error || !data?.signedUrl) {
+      alert(`No se pudo abrir el comprobante: ${error?.message || 'Error desconocido'}`)
+      return
+    }
+    window.open(data.signedUrl, '_blank', 'noopener,noreferrer')
+  }
   async function guardarConfig() {
     const costoEnvio = Number(formConfig.costo_envio)
     const pedidoMinimo = Number(formConfig.pedido_minimo)
@@ -1012,8 +1023,8 @@ export default function Admin() {
                       <div className="admin-pedido-acciones-box">
                         <div className="admin-pedido-estados">
                           {['pendiente','preparando','en camino','entregado'].map(e => (
-                            <button 
-                              key={e} 
+                            <button
+                              key={e}
                               className={`admin-btn-estado estado-${e.replace(' ','-')} ${p.estado===e?'active':''}`}
                               onClick={() => cambiarEstado(p.id, e, p.metodo_pago)}
                             >
@@ -1024,70 +1035,123 @@ export default function Admin() {
                         <button className="admin-btn-imprimir" onClick={() => imprimirPedido(p)}>
                           🖨️ Imprimir
                         </button>
+                        {p.comprobante_path && (
+                          <button
+                            className="admin-btn-imprimir"
+                            style={{ marginTop: 6 }}
+                            onClick={() => verComprobante(p.comprobante_path!)}
+                          >
+                            🧾 Ver comprobante
+                          </button>
+                        )}
                       </div>
-
                     </div>
                   ))}
                 </div>
               )}
             </div>
           )}
-        {/* TAB: VENTAS */}
+      {/* TAB: VENTAS */}
         {tab === 'ventas' && puedeVerTab(rol, 'ventas') && (
           <div>
-            <div className="admin-card" style={{marginBottom: 20}}>
-              <div style={{display:'flex', gap:8, flexWrap:'wrap'}}>
-                {([
-                  ['hoy','Hoy'],
-                  ['semana','Semana'],
-                  ['mes','Mes'],
-                  ['ano','Año'],
-                  ['personalizado','Personalizado'],
-                ] as const).map(([valor, etiqueta]) => (
-                  <button key={valor} onClick={() => setPeriodo(valor)}
-                    className="admin-btn-small"
-                    style={{
-                      background: periodo===valor?'var(--admin-bg-header)':'#ffffff',
-                      color: periodo===valor?'#ffffff':'#334155',
-                      border: '1px solid var(--admin-border)'
-                    }}
-                  >
-                    {etiqueta}
-                  </button>
-                ))}
+            <div className="admin-card" style={{ marginBottom: 20 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {([
+                    ['resumen', '📊 Resumen'],
+                    ['gastos', '🧾 Gastos'],
+                    ['arqueo', '🧮 Arqueo de caja'],
+                  ] as const).map(([id, label]) => (
+                    <button
+                      key={id}
+                      onClick={() => setSubTabVentas(id)}
+                      className="admin-btn-small"
+                      style={{
+                        background: subTabVentas === id ? '#2563eb' : '#f1f5f9',
+                        color: subTabVentas === id ? '#ffffff' : '#1e293b',
+                        border: '1px solid var(--admin-border)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {subTabVentas !== 'arqueo' && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {([
+                      ['hoy', 'Hoy'],
+                      ['semana', 'Semana'],
+                      ['mes', 'Mes'],
+                      ['ano', 'Año'],
+                      ['personalizado', 'Personalizado'],
+                    ] as const).map(([valor, etiqueta]) => (
+                      <button
+                        key={valor}
+                        onClick={() => setPeriodo(valor)}
+                        className="admin-btn-small"
+                        style={{
+                          background: periodo === valor ? 'var(--admin-bg-header)' : '#ffffff',
+                          color: periodo === valor ? '#ffffff' : '#334155',
+                          border: '1px solid var(--admin-border)',
+                        }}
+                      >
+                        {etiqueta}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              {periodo === 'personalizado' && (
-                <div style={{display:'flex', gap:12, marginTop:12, flexWrap:'wrap'}}>
+              {subTabVentas !== 'arqueo' && periodo === 'personalizado' && (
+                <div style={{ display: 'flex', gap: 12, marginTop: 12, flexWrap: 'wrap' }}>
                   <div>
                     <div className="admin-label">Desde</div>
-                    <input className="admin-input" type="date" value={desdePersonalizado}
+                    <input
+                      className="admin-input"
+                      type="date"
+                      value={desdePersonalizado}
                       max={hastaPersonalizado}
-                      onChange={e => setDesdePersonalizado(e.target.value)} />
+                      onChange={e => setDesdePersonalizado(e.target.value)}
+                    />
                   </div>
                   <div>
                     <div className="admin-label">Hasta</div>
-                    <input className="admin-input" type="date" value={hastaPersonalizado}
+                    <input
+                      className="admin-input"
+                      type="date"
+                      value={hastaPersonalizado}
                       min={desdePersonalizado}
-                      onChange={e => setHastaPersonalizado(e.target.value)} />
+                      onChange={e => setHastaPersonalizado(e.target.value)}
+                    />
                   </div>
                 </div>
               )}
-
             </div>
 
-            <VentasResumen rango={rangoVentas} revision={ventasRevision} gastosRevision={gastosRevision} etiqueta={etiquetaPeriodo} />
+            {subTabVentas === 'resumen' && (
+              <VentasResumen
+                rango={rangoVentas}
+                revision={ventasRevision}
+                gastosRevision={gastosRevision}
+                etiqueta={etiquetaPeriodo}
+              />
+            )}
 
-            <div style={{marginTop: 20}}>
-              <GastosPanel rango={rangoVentas} revision={gastosRevision} onRevision={() => setGastosRevision(v => v + 1)} />
-            </div>
+            {subTabVentas === 'gastos' && (
+              <GastosPanel
+                rango={rangoVentas}
+                revision={gastosRevision}
+                onRevision={() => setGastosRevision(v => v + 1)}
+              />
+            )}
 
-            <div style={{marginTop: 20}}>
+            {subTabVentas === 'arqueo' && (
               <ArqueoPanel ventasRevision={ventasRevision} gastosRevision={gastosRevision} />
-            </div>
+            )}
           </div>
         )}
-
         {/* TAB: CONFIGURACIÓN */}
         {tab === 'config' && puedeVerTab(rol, 'config') && (
           <div className="admin-dashboard-grid">
