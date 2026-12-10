@@ -20,31 +20,30 @@ export function useVentas(rango: Rango, revision: number) {
 
   useEffect(() => {
     let activo = true
-    setCargando(true)
-    setError(null)
 
-    const params = new URLSearchParams({ desde: rango.desde, hasta: rango.hasta })
-    fetch(`/api/admin/ventas?${params.toString()}`, { cache: 'no-store' })
-      .then(async res => {
+    async function cargarVentas() {
+      setCargando(true)
+      setError(null)
+      try {
+        const params = new URLSearchParams({ desde: rango.desde, hasta: rango.hasta })
+        const res = await fetch(`/api/admin/ventas?${params.toString()}`, { cache: 'no-store' })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(data.error || 'No se pudieron cargar las ventas')
-        return data
-      })
-      .then(data => {
+
         if (!activo) return
         setPedidos((data.pedidos ?? []) as PedidoVenta[])
         setPaginado(Boolean(data.paginado))
-      })
-      .catch(e => {
+      } catch (e) {
         if (!activo) return
         setPedidos([])
         setError('No se pudieron cargar las ventas del período. Intentá de nuevo.')
         console.error('Error cargando ventas:', e)
-      })
-      .finally(() => {
+      } finally {
         if (activo) setCargando(false)
-      })
+      }
+    }
 
+    cargarVentas()
     return () => { activo = false }
   }, [rango.desde, rango.hasta, revision])
 
