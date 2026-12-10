@@ -60,6 +60,26 @@ export async function POST(request: Request) {
 
   const data = parsed.data
 
+  // El local debe estar abierto para aceptar pedidos (el cliente también lo
+  // bloquea, pero el servidor es la fuente de verdad).
+  const { data: config, error: errorConfig } = await supabase
+    .from('configuracion')
+    .select('costo_envio,pedido_minimo,esta_abierto')
+    .eq('id', 1)
+    .single()
+
+  if (errorConfig || !config) {
+    console.error('Error consultando configuración:', errorConfig)
+    return NextResponse.json({ error: 'No se pudo obtener la configuración del local' }, { status: 500 })
+  }
+
+  if (config.esta_abierto !== true) {
+    return NextResponse.json(
+      { error: 'El local está cerrado en este momento. No se pueden confirmar pedidos.' },
+      { status: 400 }
+    )
+  }
+
   // Para transferencias exigimos un comprobante subido al bucket privado,
   // con el formato de ruta que genera el checkout: "pedidos/<archivo>".
   let comprobantePath: string | null = null
@@ -125,17 +145,6 @@ export async function POST(request: Request) {
       { error: 'Hay productos que ya no están disponibles. Actualizá el menú e intentá de nuevo.' },
       { status: 400 }
     )
-  }
-
-  const { data: config, error: errorConfig } = await supabase
-    .from('configuracion')
-    .select('costo_envio,pedido_minimo')
-    .eq('id', 1)
-    .single()
-
-  if (errorConfig || !config) {
-    console.error('Error consultando configuración:', errorConfig)
-    return NextResponse.json({ error: 'No se pudo obtener la configuración del local' }, { status: 500 })
   }
 
   const itemsParaInsertar = ids.map(id => {
