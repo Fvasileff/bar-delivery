@@ -24,11 +24,11 @@ jobs:
           version: latest
 
       - name: Show pending migrations
-        run: supabase db push --remote="$SUPABASE_DB_URL" --dry-run --yes
+        run: supabase db push --db-url "$SUPABASE_DB_URL" --dry-run --yes
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
 
       - name: Push migrations
-        run: supabase db push --remote="$SUPABASE_DB_URL" --yes
+        run: supabase db push --db-url "$SUPABASE_DB_URL" --yes
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
