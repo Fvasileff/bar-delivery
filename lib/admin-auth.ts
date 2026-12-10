@@ -3,7 +3,7 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import { getSupabaseAdminClient } from '@/lib/supabase-server'
-import { esRolValido, type Rol } from '@/lib/roles'
+import { esRolValido, puedeGestionarMenu, type Rol } from '@/lib/roles'
 
 export interface PerfilAdmin {
   id: string
@@ -96,6 +96,20 @@ export async function requireAdmin(): Promise<SesionAdmin> {
   if (!sesion.ok) return sesion
 
   if (sesion.perfil.rol !== 'admin') {
+    return {
+      ok: false,
+      response: NextResponse.json({ error: 'Sin permisos' }, { status: 403 }),
+    }
+  }
+
+  return sesion
+}
+
+export async function requireGestionVentas(): Promise<SesionAdmin> {
+  const sesion = await getSesionAdmin()
+  if (!sesion.ok) return sesion
+
+  if (!puedeGestionarMenu(sesion.perfil.rol)) {
     return {
       ok: false,
       response: NextResponse.json({ error: 'Sin permisos' }, { status: 403 }),

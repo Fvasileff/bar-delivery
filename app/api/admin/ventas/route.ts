@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/admin-auth'
+import { requireGestionVentas } from '@/lib/admin-auth'
 
 const OFFSET_TUCUMAN = '-03:00'
 const TZ_TUCUMAN = 'America/Argentina/Tucuman'
@@ -48,7 +48,7 @@ function sumarUnDia(ymd: string): string {
 }
 
 export async function GET(request: Request) {
-  const auth = await requireAdmin()
+  const auth = await requireGestionVentas()
   if (!auth.ok) return auth.response
 
   const { searchParams } = new URL(request.url)

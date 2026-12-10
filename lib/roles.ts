@@ -39,7 +39,7 @@ export function puedeVerTab(rol: Rol | null, tab: AdminTab): boolean {
   if (tab === 'productos' || tab === 'categorias' || tab === 'config') {
     return puedeGestionarMenu(rol)
   }
-  if (tab === 'ventas' || tab === 'usuarios') return esAdmin(rol)
+  if (tab === 'ventas' || tab === 'usuarios') return requiereGestionVentas(rol)
   return false
 }
 

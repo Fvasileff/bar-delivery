@@ -7,6 +7,7 @@ import {
   esAdmin,
   obtenerRolActual,
   puedeVerTab,
+  puedeGestionarMenu,
   tabInicial,
   type AdminTab,
   type Rol,
@@ -439,7 +440,7 @@ export default function Admin() {
   }
 
   useEffect(() => {
-    if (tab !== 'ventas' || !esAdmin(rol)) return
+    if (tab !== 'ventas' || !puedeGestionarMenu(rol)) return
     let activo = true
     const rango = obtenerRango(periodo, desdePersonalizado, hastaPersonalizado)
 
@@ -473,7 +474,7 @@ export default function Admin() {
   }, [tab, rol, periodo, desdePersonalizado, hastaPersonalizado, ventasRevision])
 
   useEffect(() => {
-    if (tab !== 'ventas' || !esAdmin(rol)) return
+    if (tab !== 'ventas' || !puedeGestionarMenu(rol)) return
     let activo = true
     const rango = obtenerRango(periodo, desdePersonalizado, hastaPersonalizado)
 
@@ -525,7 +526,7 @@ export default function Admin() {
   }, [tab, rol, periodo, desdePersonalizado, hastaPersonalizado, gastosRevision])
 
   useEffect(() => {
-    if (tab !== 'ventas' || !esAdmin(rol)) return
+    if (tab !== 'ventas' || !puedeGestionarMenu(rol)) return
     let activo = true
 
     async function cargarArqueos() {
