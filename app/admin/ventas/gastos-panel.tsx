@@ -18,6 +18,8 @@ import { useGastos, type Rango } from './use-ventas-data'
 
 interface Props {
   rango: Rango
+  revision: number
+  onRevision: () => void
 }
 
 const formInicial = () => ({
@@ -65,8 +67,7 @@ function DesgloseLista({ titulo, items }: { titulo: string; items: DesgloseItem[
   )
 }
 
-export default function GastosPanel({ rango }: Props) {
-  const [revision, setRevision] = useState(0)
+export default function GastosPanel({ rango, revision, onRevision }: Props) {
   const { gastos, cargando, error, paginado } = useGastos(rango, revision)
 
   const [editandoGasto, setEditandoGasto] = useState<number | null>(null)
@@ -126,7 +127,7 @@ export default function GastosPanel({ rango }: Props) {
 
     if (result.error) { alert(`Error: ${result.error.message}`); return }
     cancelarGasto()
-    setRevision(v => v + 1)
+    onRevision()
   }
 
   async function borrarGasto(g: Gasto) {
@@ -134,7 +135,7 @@ export default function GastosPanel({ rango }: Props) {
     const { error } = await supabase.from('gastos').delete().eq('id', g.id)
     if (error) { alert(`Error: ${error.message}`); return }
     if (editandoGasto === g.id) cancelarGasto()
-    setRevision(v => v + 1)
+    onRevision()
   }
 
   return (

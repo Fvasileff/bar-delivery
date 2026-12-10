@@ -12,12 +12,13 @@ import { useGastos, useVentas, type Rango } from './use-ventas-data'
 interface Props {
   rango: Rango
   revision: number
+  gastosRevision: number
   etiqueta: string
 }
 
-export default function VentasResumen({ rango, revision, etiqueta }: Props) {
+export default function VentasResumen({ rango, revision, gastosRevision, etiqueta }: Props) {
   const { pedidos, cargando, error, paginado } = useVentas(rango, revision)
-  const { gastos, cargando: cargandoGastos } = useGastos(rango, revision)
+  const { gastos, cargando: cargandoGastos } = useGastos(rango, gastosRevision)
 
   const resumenVentas = resumirVentas(pedidos)
   const resumenGastos = resumirGastos(gastos)

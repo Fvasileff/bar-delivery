@@ -9,9 +9,10 @@ import { useArqueos, useGastos, useVentas } from './use-ventas-data'
 
 interface Props {
   ventasRevision: number
+  gastosRevision: number
 }
 
-export default function ArqueoPanel({ ventasRevision }: Props) {
+export default function ArqueoPanel({ ventasRevision, gastosRevision }: Props) {
   const [fechaArqueo, setFechaArqueo] = useState(() => hoyTucuman())
   const [fondoInicial, setFondoInicial] = useState('')
   const [efectivoContado, setEfectivoContado] = useState('')
@@ -26,7 +27,7 @@ export default function ArqueoPanel({ ventasRevision }: Props) {
 
   const rango = { desde: fechaArqueo, hasta: fechaArqueo }
   const { pedidos, cargando: cargandoVentas } = useVentas(rango, ventasRevision)
-  const { gastos, cargando: cargandoGastos } = useGastos(rango, 0)
+  const { gastos, cargando: cargandoGastos } = useGastos(rango, gastosRevision)
   const { arqueos, cargando: cargandoArqueos, error: errorArqueos, paginado: arqueosPaginados } = useArqueos(arqueosRevision)
 
   const resumenVentas = resumirVentas(pedidos)

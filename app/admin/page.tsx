@@ -146,6 +146,7 @@ export default function Admin() {
   const [desdePersonalizado, setDesdePersonalizado] = useState(() => hoyTucuman())
   const [hastaPersonalizado, setHastaPersonalizado] = useState(() => hoyTucuman())
   const [ventasRevision, setVentasRevision] = useState(0)
+  const [gastosRevision, setGastosRevision] = useState(0)
 
   const [busqueda, setBusqueda] = useState('')
   const [filtroEstado, setFiltroEstado] = useState<'todos'|'pendiente'|'preparando'|'en camino'|'entregado'>('todos')
@@ -1044,14 +1045,14 @@ export default function Admin() {
 
             </div>
 
-            <VentasResumen rango={rangoVentas} revision={ventasRevision} etiqueta={etiquetaPeriodo} />
+            <VentasResumen rango={rangoVentas} revision={ventasRevision} gastosRevision={gastosRevision} etiqueta={etiquetaPeriodo} />
 
             <div style={{marginTop: 20}}>
-              <GastosPanel rango={rangoVentas} />
+              <GastosPanel rango={rangoVentas} revision={gastosRevision} onRevision={() => setGastosRevision(v => v + 1)} />
             </div>
 
             <div style={{marginTop: 20}}>
-              <ArqueoPanel ventasRevision={ventasRevision} />
+              <ArqueoPanel ventasRevision={ventasRevision} gastosRevision={gastosRevision} />
             </div>
           </div>
         )}
