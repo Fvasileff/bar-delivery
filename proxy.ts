@@ -35,12 +35,20 @@ async function proxy(request: NextRequest) {
 
   const { data: perfil, error } = await supabase
     .from('usuarios')
-    .select('activo')
+    .select('activo,debe_cambiar_password')
     .eq('id', user.id)
     .maybeSingle()
 
   if (error || !perfil?.activo) {
     return NextResponse.redirect(new URL('/admin/login?inactivo=1', request.url))
+  }
+
+  // Si debe cambiar la contraseña, sólo puede acceder a la pantalla de
+  // restablecer (que ya sale por el early-return de /admin/login).
+  if (perfil.debe_cambiar_password === true) {
+    return NextResponse.redirect(
+      new URL('/admin/login/restablecer?forzado=1', request.url)
+    )
   }
 
   return response

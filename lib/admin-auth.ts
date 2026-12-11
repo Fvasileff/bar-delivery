@@ -55,7 +55,7 @@ export async function getSesionAdmin(): Promise<SesionAdmin> {
   const admin = getSupabaseAdminClient()
   const { data: perfil, error } = await admin
     .from('usuarios')
-    .select('id,email,nombre,rol,activo')
+    .select('id,email,nombre,rol,activo,debe_cambiar_password')
     .eq('id', user.id)
     .maybeSingle()
 
@@ -74,6 +74,19 @@ export async function getSesionAdmin(): Promise<SesionAdmin> {
     return {
       ok: false,
       response: NextResponse.json({ error: 'Usuario inactivo o sin rol' }, { status: 403 }),
+    }
+  }
+
+  if (perfil.debe_cambiar_password === true) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: 'Debés cambiar tu contraseña antes de continuar',
+          code: 'password_change_required',
+        },
+        { status: 403 }
+      ),
     }
   }
 
